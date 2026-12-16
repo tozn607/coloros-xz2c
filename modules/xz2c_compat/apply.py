@@ -636,6 +636,7 @@ def _disable_incompatible_services(sys_inner: Path, logger):
     _disable_init_services(se_init / "self_init_theia.rc", {"oplus_theias", "oplus_suspend_resume_monitors"}, logger)
     _disable_init_services(se_init / "self_init_theia_screen_monitor.rc", {"theia_screen_monitor"}, logger)
     _disable_init_services(se_init / "horae.rc", {"horae"}, logger)
+    _disable_init_services(se_init / "init.oplus.debug.rc", {"readdump"}, logger)
 
 
 def _strip_xml_features(xml_path: Path, needles: list[str]) -> bool:
