@@ -756,6 +756,8 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "oplus.hardware.vibrator_style_switch",
                 "oplus.software.vibrator_luxunvibrator",
                 "oplus.software.face_closeeye_detect",
+                "oplus.software.wake_up_arouse_support",
+                "oplus.software.gesture_proximitysensor",
             ],
         ),
         (
@@ -846,6 +848,33 @@ def _strip_oplus_features(sar_root: Path, logger):
         if xml_path.exists():
             if _strip_xml_features(xml_path, needles):
                 logger.info(f"  [+] Stripped incompatible OPLUS features from {xml_path.relative_to(sar_root)}")
+
+    feat_android_xml = sar_root / "my_product" / "etc" / "permissions" / "oplus.feature.android.xml"
+    if feat_android_xml.exists():
+        txt = feat_android_xml.read_text(encoding="utf-8", errors="ignore")
+        add_tags = []
+        for feat in (
+            "oplus.software.wake_up_arouse_unsupport",
+            "oplus.software.disable_aod_open_double_tap_enable",
+        ):
+            if feat not in txt:
+                add_tags.append(f'    <oplus-feature name="{feat}" />')
+        if add_tags and "</oplus-config>" in txt:
+            txt = txt.replace("</oplus-config>", "\n".join(add_tags) + "\n</oplus-config>", 1)
+            feat_android_xml.write_text(txt, encoding="utf-8")
+            logger.info("  [+] Disabled unsupported raise-to-wake and screen-off double-tap in oplus.feature.android.xml")
+
+    app_feat_xml = sar_root / "my_product" / "etc" / "extension" / "com.oplus.app-features.xml"
+    if app_feat_xml.exists():
+        txt = app_feat_xml.read_text(encoding="utf-8", errors="ignore")
+        if "com.oplus.gesture.hide_somatosensory_function" not in txt and "</extend_features>" in txt:
+            txt = txt.replace(
+                "</extend_features>",
+                '\t<app_feature name="com.oplus.gesture.hide_somatosensory_function" />\n</extend_features>',
+                1,
+            )
+            app_feat_xml.write_text(txt, encoding="utf-8")
+            logger.info("  [+] Added com.oplus.gesture.hide_somatosensory_function to com.oplus.app-features.xml")
 
 
 def _patch_fstab_text(txt: str, fs_type: str = "ext4") -> str:
