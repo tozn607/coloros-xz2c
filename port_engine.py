@@ -731,6 +731,15 @@ class PortEngine:
                 pos = end
             assert patched_count >= 1, f"No MediaCodec blocks patched for {codec.decode()} in vendor.img!"
 
+        # Patch nfc_nci_nxp_snxxx.so in-place: on Linux 4.9 pn544, I2C NACK returns -107 (-ENOTCONN);
+        # replace `bl abort@plt` at 0x34d10 with `b 0x34cbc` (normal phTmlNfc_TmlThread return)
+        nfc_old = bytes.fromhex("c0008052430d8012915b0094085d0094")
+        nfc_new = bytes.fromhex("c0008052430d8012915b0094ebffff17")
+        nfc_hits = ven_data.count(nfc_old)
+        assert nfc_hits == 1, f"Expected 1 nfc_nci_nxp_snxxx.so abort site in vendor.img, found {nfc_hits}"
+        ven_data = ven_data.replace(nfc_old, nfc_new, 1)
+        Logger.success("  [+] Patched vendor.img in-place (nfc_nci_nxp_snxxx.so: bypass SIGABRT on I2C -107)")
+
         patched_ven.write_bytes(ven_data)
         del ven_data
         Logger.success(f"  [+] Patched vendor.img in-place (added can-swap-width-height to {total_patched} HEVC/VP8/VP9 HW decoder blocks)")
