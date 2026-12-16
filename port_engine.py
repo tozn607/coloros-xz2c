@@ -574,6 +574,7 @@ class PortEngine:
 
         e2fsdroid_cmd = [
             str(E2FSDROID_BIN),
+            "-e",
             "-T", "0",
             "-C", str(clean_fs),
             "-S", str(clean_fc),
