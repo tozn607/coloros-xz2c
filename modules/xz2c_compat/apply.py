@@ -652,6 +652,14 @@ def _patch_libdmabufheap(sys_inner: Path, logger):
             logger.warn(f"  [!] Could not find DmabufSetName symbol in {rel_path}")
 
 
+def _patch_libcutils_ashmem(sys_inner: Path, logger):
+    """Force /dev/ashmem instead of memfd (F_SEAL_FUTURE_WRITE unsupported on Linux 4.9)."""
+    for rel_path in ("lib64/libcutils.so", "lib/libcutils.so"):
+        so_path = sys_inner / rel_path
+        if so_path.exists() and not so_path.is_symlink():
+            _patch_elf_symbol_ret0(so_path, "_Z9use_memfdv", logger, f"{rel_path} (use_memfd)")
+
+
 def _patch_libprocessgroup_setup(sys_inner: Path, logger):
     """Strip Linux 6.x cpuset_v2_mode mount option from libprocessgroup_setup.so for Linux 4.9 cgroup v1."""
     old = b",noprefix,cpuset_v2_mode\x00"
@@ -2380,6 +2388,7 @@ def apply(context):
     _patch_metadata_tmpfs(sys_inner, logger)
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
+    _patch_libcutils_ashmem(sys_inner, logger)
     _patch_libprocessgroup_setup(sys_inner, logger)
     _patch_libui_gralloc2(sys_inner, logger)
     _patch_gpuservice_ebpf(sys_inner, logger)
