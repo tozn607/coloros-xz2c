@@ -424,6 +424,27 @@ def _patch_gpuservice_ebpf(sys_inner: Path, logger):
         _patch_elf_symbol_ret0(sys_inner / rel_path, gpuwork_sym, logger, "android::gpuwork::GpuWork::initialize")
 
 
+def _patch_metadata_tmpfs(sys_inner: Path, logger):
+    """Mount tmpfs on /metadata in early-init so aconfigd, apexd, and vold have writable /metadata."""
+    init_rc = sys_inner / "etc" / "init" / "hw" / "init.rc"
+    if not init_rc.exists():
+        return
+    txt = init_rc.read_text(encoding="utf-8", errors="ignore")
+    if "mount tmpfs tmpfs /metadata" in txt:
+        return
+    anchor = "    restorecon /metadata\n"
+    assert anchor in txt, "Expected '    restorecon /metadata' in /system/etc/init/hw/init.rc"
+    txt = txt.replace(
+        anchor,
+        "    # xz2c has no /metadata partition; mount tmpfs for aconfigd/apexd/vold\n"
+        "    mount tmpfs tmpfs /metadata mode=0755,uid=0,gid=0,nosuid,nodev\n"
+        + anchor,
+        1,
+    )
+    init_rc.write_text(txt, encoding="utf-8")
+    logger.info("  [+] Patched /system/etc/init/hw/init.rc to mount tmpfs on /metadata in early-init")
+
+
 def _patch_oplus_performance_hal(sys_inner: Path, logger):
     """No-op OplusPerformanceController::initHal() so MediaCodec/Audio don't block 5s/20s on missing IPerformance."""
     sym_name = "_ZN6vendor5oplus8hardware11performance26OplusPerformanceController7initHalEv"
@@ -1953,6 +1974,7 @@ def apply(context):
         if dp.exists():
             dp.unlink()
 
+    _patch_metadata_tmpfs(sys_inner, logger)
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
     _patch_libprocessgroup_setup(sys_inner, logger)
