@@ -356,8 +356,8 @@ class PortEngine:
             fc_sources.append(my_dir / "config" / f"{my_dir.name}_file_contexts")
             fc_sources.append(src_dir / my_dir.name / "etc" / "selinux" / f"{my_dir.name}_file_contexts")
 
-        fc_lines = []
-        seen_fc = set()
+        fc_lines = ["/.* u:object_r:rootfs:s0\n"]
+        seen_fc = {"/.* u:object_r:rootfs:s0"}
         for src_fc in fc_sources:
             if not src_fc.exists():
                 continue
