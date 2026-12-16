@@ -266,11 +266,11 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/display/LocalDisplayDeviceExtImpl;", "getBacklightFromBrightness"): bytes.fromhex(
             "14000000803f"
             "2d010400"
-            "3b010b00"
+            "3d010b00"
             "140100f8ff45"
             "c914"
             "2d010400"
-            "3b010300"
+            "3d010300"
             "0104"
             "0f04"
         ),
