@@ -363,7 +363,7 @@ class PortEngine:
                 continue
             for line in src_fc.read_text(encoding="utf-8", errors="ignore").splitlines():
                 s = line.strip()
-                if not s or s.startswith("#"):
+                if not s or s.startswith("#") or not s.isascii():
                     continue
                 parts = s.split()
                 if len(parts) >= 2 and parts[-1].startswith("u:object_r:"):
