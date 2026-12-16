@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """
-ARMv8.0-A (Snapdragon 835 / msm8998) ISA compatibility scanner.
-Detects ARMv8.2+ instructions (DotProd, BF16, I8MM, SVE/SVE2, SME, MOPS, CSSC)
+ARMv8.2-A (Snapdragon 845 / sdm845) ISA compatibility scanner.
+Detects ARMv8.2+ instructions unsupported on SDM845 Kryo 385 (BF16, I8MM, SVE/SVE2, SME, MOPS, CSSC)
 in AArch64 ELF executable segments.
 
-Note: ARMv8.1 LSE atomics are NOT flagged because Android 17 compiles with
--moutline-atomics (runtime cbz __aarch64_have_lse_atomics fallback to ldaxr/stlxr),
+Note: ARMv8.1 LSE atomics and ARMv8.2 DotProd are supported on SDM845 (Kryo 385),
 and Bionic libc.so/linker64 use IFUNC dispatch for SVE/MOPS memcpy/strlen.
 """
 
@@ -50,10 +49,6 @@ INSTRUCTION_PATTERNS = {
         (0x7FFFFC00, 0x5AC02000),  # Scalar ABS
         (0x7FE0F000, 0x1AC06000),  # Scalar min/max, register
         (0x7FF00000, 0x11C00000),  # Scalar min/max, immediate
-    ),
-    "DOTPROD": (
-        (0xBF20FC00, 0x0E009400),  # SDOT/UDOT (vector)
-        (0xBF00F400, 0x0F00E000),  # SDOT/UDOT (indexed)
     ),
 }
 

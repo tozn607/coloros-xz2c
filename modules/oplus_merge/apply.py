@@ -2,7 +2,7 @@
 """
 OPLUS Partition Merge & A/B Cleanup Module (order=10)
 Merges ColorOS system_ext, product, and my_* partitions into a single SAR system tree
-for XZ1's fixed 5000 MB system partition, merges my_* build.props, and strips A/B OTA files.
+for XZ2C's 6144 MiB system partition, merges my_* build.props, and strips A/B OTA files.
 """
 
 import os

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# ColorOS-XZ1 Boot Log Puller & Filter (run in TWRP or while ADB is online)
+# ColorOS-XZ2C Boot Log Puller & Filter (run in TWRP or while ADB is online)
 
 OUT_DIR="."
 OUT_FILE="${OUT_DIR}/neva_filtered_log.txt"
 
-echo "=== COLOROS-XZ1 BOOT DIAGNOSTIC REPORT ($(date)) ===" > "$OUT_FILE"
+echo "=== COLOROS-XZ2C BOOT DIAGNOSTIC REPORT ($(date)) ===" > "$OUT_FILE"
 
 if adb get-state >/dev/null 2>&1 || adb shell true >/dev/null 2>&1; then
     echo "[+] Device connected via ADB."

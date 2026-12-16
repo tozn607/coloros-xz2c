@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ColorOS 17 -> Sony Xperia XZ1 (poplar) Porting CLI Wrapper
+# ColorOS 17 -> Sony Xperia XZ2 Compact (xz2c) Porting CLI Wrapper
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -8,8 +8,8 @@ export PATH="${SCRIPT_DIR}/bin:${PATH}"
 show_banner() {
     cat << "EOF"
 ==========================================================
- ColorOS 17 Porting Engine -> Sony Xperia XZ1 (poplar)
- Donor: OnePlus Ace 3 (PJE110) | Base: LineageOS 24.0 (4.19)
+ ColorOS 17 Porting Engine -> Sony Xperia XZ2 Compact (xz2c)
+ Donor: OnePlus Ace 3 (PJE110) | Base: LineageOS 22.2 (4.9)
 ==========================================================
 EOF
 }

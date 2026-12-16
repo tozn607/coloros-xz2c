@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Zero-dependency firmware & filesystem extractors for ColorOS-XZ1.
+Zero-dependency firmware & filesystem extractors for ColorOS-XZ2C.
 - Stream-extracts partitions from A/B OTA payload.bin inside an uncompressed ZIP
 - Reconstructs A-only block OTA .new.dat.br + .transfer.list into raw ext4 .img
 - Auto-detects EROFS vs ext4 and unpacks partitions cleanly on macOS

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ColorOS-XZ1 Props Module (order=40)
+ColorOS-XZ2C Props Module (order=40)
 Injects neva_info.json metadata, config.json build_prop_tweaks, ADB debug flags,
 and 64-bit Zygote props (when donor is 64-bit-only) into system-side build.prop files.
 """
@@ -27,7 +27,7 @@ def _upsert_props(pf: Path, pairs):
     if to_append:
         if content and not content.endswith("\n"):
             content += "\n"
-        content += "\n# ColorOS-XZ1 Properties\n" + "\n".join(to_append) + "\n"
+        content += "\n# ColorOS-XZ2C Properties\n" + "\n".join(to_append) + "\n"
 
     with open(pf, "w", encoding="utf-8") as f:
         f.write(content)
@@ -39,7 +39,7 @@ def apply(context):
     config = context.get("config", {})
     logger = context["logger"]
 
-    logger.info("Applying ColorOS-XZ1 build properties & ADB debug tweaks...")
+    logger.info("Applying ColorOS-XZ2C build properties & ADB debug tweaks...")
 
     info_path = base_dir / "neva_info.json"
     info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
@@ -48,8 +48,8 @@ def apply(context):
     build_date = info.get("build_date") or time.strftime("%Y%m%d")
     build_type = info.get("build_type", "Alpha")
     maintainer = info.get("maintainer", "tozn")
-    device_codename = info.get("device_codename", "poplar")
-    device_name = info.get("device_name", "Sony Xperia XZ1")
+    device_codename = info.get("device_codename", "xz2c")
+    device_name = info.get("device_name", "Sony Xperia XZ2 Compact")
     timestamp = str(int(time.time()))
 
     neva_props = [
@@ -111,7 +111,7 @@ def apply(context):
         txt = plat_prop_ctx.read_text(encoding="utf-8", errors="ignore")
         if "ro.neva." not in txt:
             with open(plat_prop_ctx, "a", encoding="utf-8") as f:
-                f.write("\n# ColorOS-XZ1 properties\nro.neva.                 u:object_r:build_prop:s0 exact string\n")
+                f.write("\n# ColorOS-XZ2C properties\nro.neva.                 u:object_r:build_prop:s0 exact string\n")
 
     logger.success("Build properties patched.")
     return True

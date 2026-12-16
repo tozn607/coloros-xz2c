@@ -1,9 +1,9 @@
 {
-  "rom_name": "ColorOS-XZ1",
+  "rom_name": "ColorOS-XZ2C",
   "rom_version": "17.0.1",
   "build_type": "Alpha",
   "build_date": "20261216",
   "maintainer": "tozn",
-  "device_codename": "poplar",
-  "device_name": "Sony Xperia XZ1"
+  "device_codename": "xz2c",
+  "device_name": "Sony Xperia XZ2 Compact"
 }
