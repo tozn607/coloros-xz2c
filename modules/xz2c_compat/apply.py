@@ -252,6 +252,28 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/ColorDisplayServiceExtImpl;", "setColorModeExt"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/feature/OplusFeatureColorMode;", "updateColorMode"): bytes.fromhex("0e00"),
+        # Normalize ColorOS 0..8191 multibrightness to [0.0f, 1.0f] for SDM845 HWC 2.3
+        # (preserves -1.0f OFF, 0.0f, NaN, and already-normalized <= 1.0f values; clamps > 8191 HBM to 1.0f):
+        #   const v0, 0x3f800000          # 1.0f
+        #   cmpl-float v1, v4, v0
+        #   if-lez v1, +11                # -> return v4
+        #   const v1, 0x45fff800          # 8191.0f
+        #   div-float/2addr v4, v1
+        #   cmpl-float v1, v4, v0
+        #   if-lez v1, +3                 # -> return v4
+        #   move v4, v0                   # clamp to 1.0f
+        #   return v4
+        ("Lcom/android/server/display/LocalDisplayDeviceExtImpl;", "getBacklightFromBrightness"): bytes.fromhex(
+            "14000000803f"
+            "2d010400"
+            "3b010b00"
+            "140100f8ff45"
+            "c914"
+            "2d010400"
+            "3b010300"
+            "0104"
+            "0f04"
+        ),
     }
     _patch_jar_methods(sys_inner / "framework" / "oplus-services.jar", patches, logger)
 
