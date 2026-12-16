@@ -95,7 +95,8 @@
       "overlay/*framework_res_overlay.display.product*",
       "res/engineermode*",
       "etc/aisubsystem*",
-      "etc/breenospeech2*"
+      "etc/breenospeech2*",
+      "etc/fusionlight_profile*"
     ],
     "my_stock": [
       "app/Aod*",
@@ -259,6 +260,7 @@
     "ro.density.screenzoom.qdh=420,480,520,560,600",
     "ro.display.underscreen.lightsensor.support=0",
     "ro.oplus.fusionlight=false",
+    "persist.sys.oplus.fusionlight.naruto=0",
     "ro.oplus.key.actionbutton=0",
     "persist.oplus.display.vrr=0",
     "persist.oplus.display.vrr.adfr=0",

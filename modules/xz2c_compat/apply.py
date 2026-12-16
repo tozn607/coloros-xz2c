@@ -252,25 +252,35 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/ColorDisplayServiceExtImpl;", "setColorModeExt"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/feature/OplusFeatureColorMode;", "updateColorMode"): bytes.fromhex("0e00"),
-        # Normalize ColorOS 0..8191 multibrightness to [0.0f, 1.0f] for SDM845 HWC 2.3
-        # (preserves -1.0f OFF, 0.0f, NaN, and already-normalized <= 1.0f values; clamps > 8191 HBM to 1.0f):
+        # Normalize ColorOS 0..8191 perceptual OLED brightness to [0.016f, 1.0f] with gamma 2.0
+        # for XZ2c's linear LCD / SDM845 HWC 2.3 (preserves -1.0f OFF, 0.0f, NaN, and <= 1.0f):
         #   const v0, 0x3f800000          # 1.0f
         #   cmpl-float v1, v4, v0
-        #   if-lez v1, +11                # -> return v4
+        #   if-lez v1, +20                # -> return v4
         #   const v1, 0x45fff800          # 8191.0f
         #   div-float/2addr v4, v1
         #   cmpl-float v1, v4, v0
-        #   if-lez v1, +3                 # -> return v4
+        #   if-lez v1, +3                 # -> mul-float/2addr v4, v4
         #   move v4, v0                   # clamp to 1.0f
+        #   mul-float/2addr v4, v4        # gamma 2.0 curve
+        #   const v0, 0x3c83126f          # 0.016f min LCD backlight
+        #   cmpg-float v1, v4, v0
+        #   if-gez v1, +3                 # -> return v4
+        #   move v4, v0                   # clamp floor to 0.016f
         #   return v4
         ("Lcom/android/server/display/LocalDisplayDeviceExtImpl;", "getBacklightFromBrightness"): bytes.fromhex(
             "14000000803f"
             "2d010400"
-            "3d010b00"
+            "3d011400"
             "140100f8ff45"
             "c914"
             "2d010400"
             "3d010300"
+            "0104"
+            "c844"
+            "14006f12833c"
+            "2e010400"
+            "3b010300"
             "0104"
             "0f04"
         ),
@@ -1694,6 +1704,41 @@ def _install_xz2c_display_overlay(sys_inner: Path, base_dir: Path, logger):
             '<resources>\n'
             '    <integer name="config_autoBrightnessBrighteningLightDebounce">2000</integer>\n'
             '    <integer name="config_autoBrightnessDarkeningLightDebounce">4000</integer>\n'
+            '</resources>\n',
+            encoding="utf-8",
+        )
+        (res_dir / "arrays.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<resources>\n'
+            '    <integer-array name="config_autoBrightnessLevels">\n'
+            '        <item>64</item>\n'
+            '        <item>128</item>\n'
+            '        <item>170</item>\n'
+            '        <item>220</item>\n'
+            '        <item>256</item>\n'
+            '        <item>384</item>\n'
+            '        <item>512</item>\n'
+            '        <item>768</item>\n'
+            '        <item>1024</item>\n'
+            '        <item>1536</item>\n'
+            '        <item>2048</item>\n'
+            '        <item>4096</item>\n'
+            '    </integer-array>\n'
+            '    <integer-array name="config_autoBrightnessLcdBacklightValues">\n'
+            '        <item>10</item>\n'
+            '        <item>32</item>\n'
+            '        <item>64</item>\n'
+            '        <item>80</item>\n'
+            '        <item>96</item>\n'
+            '        <item>112</item>\n'
+            '        <item>128</item>\n'
+            '        <item>144</item>\n'
+            '        <item>176</item>\n'
+            '        <item>196</item>\n'
+            '        <item>208</item>\n'
+            '        <item>224</item>\n'
+            '        <item>255</item>\n'
+            '    </integer-array>\n'
             '</resources>\n',
             encoding="utf-8",
         )
