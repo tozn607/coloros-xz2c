@@ -1927,16 +1927,15 @@ def _install_xz2c_systemui_overlay(sys_inner: Path, base_dir: Path, logger):
 
 
 def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir: Path, logger):
-    """Install Google Play Store (Phonesky) from Global ColorOS 17 donor and strip CN GMS blocks."""
-    cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
-    if not cache_apk.exists():
-        sibling_cache = base_dir.parent / "coloros-xz1-ace3" / "work" / "gms_cache" / "Phonesky" / "Phonesky.apk"
-        if sibling_cache.exists():
-            cache_apk.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(sibling_cache, cache_apk)
-            logger.info(f"  [+] Reused cached Phonesky.apk from {sibling_cache}")
+    """Install Google Play Store (Phonesky) from persistent input/Phonesky.apk (or Global donor) and strip CN GMS blocks."""
+    prebuilt_apk = base_dir / "input" / "Phonesky.apk"
+    legacy_cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
+    if not prebuilt_apk.exists() and legacy_cache_apk.exists():
+        prebuilt_apk.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(legacy_cache_apk, prebuilt_apk)
+        logger.info(f"  [+] Promoted cached Phonesky.apk -> {prebuilt_apk}")
 
-    if not cache_apk.exists():
+    if not prebuilt_apk.exists():
         cph_zips = sorted((base_dir / "input").glob("CPH2865*.zip")) or sorted(
             (base_dir.parent / "coloros-xz1" / "input").glob("CPH2865*.zip")
         )
@@ -1958,19 +1957,19 @@ def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir:
                         td_p / "unpacked" / "priv-app" / "Phonesky" / "Phonesky.apk",
                     ):
                         if cand.exists():
-                            cache_apk.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(cand, cache_apk)
+                            prebuilt_apk.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(cand, prebuilt_apk)
                             break
         else:
-            logger.warn("  [!] Neither cached Phonesky.apk nor CPH2865*.zip found; skipping Play Store APK copy.")
+            logger.warn("  [!] Neither input/Phonesky.apk nor CPH2865*.zip found; skipping Play Store APK copy.")
 
     my_prod = sar_root / "my_product"
-    if cache_apk.exists():
+    if prebuilt_apk.exists():
         dst_dir = my_prod / "priv-app" / "Phonesky"
         dst_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(cache_apk, dst_dir / "Phonesky.apk")
+        shutil.copy2(prebuilt_apk, dst_dir / "Phonesky.apk")
         (dst_dir / "Phonesky.apk").chmod(0o644)
-        logger.info("  [+] Installed Google Play Store -> /my_product/priv-app/Phonesky/Phonesky.apk")
+        logger.info("  [+] Installed Google Play Store (from input/Phonesky.apk) -> /my_product/priv-app/Phonesky/Phonesky.apk")
     else:
         logger.warn("  [!] Phonesky.apk could not be located; skipping Play Store APK install (still stripping CN GMS/WebView overlay).")
 
