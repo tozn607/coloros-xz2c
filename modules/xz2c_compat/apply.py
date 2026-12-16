@@ -273,9 +273,14 @@ def _patch_framework_jar(sys_inner: Path, logger):
 
 
 def _patch_services_jar(sys_inner: Path, logger):
-    """No-op LockSettingsService.enforceFrpNotActive() so stale FRP partition state never blocks setting a screen lock."""
+    """Patch services.jar: no-op FRP lock and rethrow SoundTriggerHal init failure instead of looping forever."""
     patches = {
         ("Lcom/android/server/locksettings/LockSettingsService;", "enforceFrpNotActive"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/soundtrigger_middleware/SoundTriggerModule;", "attachToHal"): (
+            "replace",
+            bytes.fromhex("0d001a028e5171308418210028de"),
+            bytes.fromhex("0d001a028e517130841821002700"),
+        ),
     }
     _patch_jar_methods(sys_inner / "framework" / "services.jar", patches, logger)
 
