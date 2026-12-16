@@ -1111,7 +1111,7 @@ def _convert_single_erofs_apex(
 
     with tempfile.TemporaryDirectory(prefix=f"apex_{apex_path.stem}_") as td:
         td_p = Path(td)
-        raw_pay = td_p / "orig_payload.img"
+        raw_pay = td_p / "apex_payload.img"
         with zipfile.ZipFile(apex_path, "r") as zin:
             raw_pay.write_bytes(zin.read("apex_payload.img"))
 
