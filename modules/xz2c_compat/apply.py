@@ -1669,6 +1669,14 @@ def _install_xz2c_display_overlay(sys_inner: Path, base_dir: Path, logger):
             '</resources>\n',
             encoding="utf-8",
         )
+        (res_dir / "integers.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<resources>\n'
+            '    <integer name="config_autoBrightnessBrighteningLightDebounce">2000</integer>\n'
+            '    <integer name="config_autoBrightnessDarkeningLightDebounce">4000</integer>\n'
+            '</resources>\n',
+            encoding="utf-8",
+        )
         compiled_zip = td_p / "res.zip"
         unaligned_apk = td_p / "unaligned.apk"
         aligned_apk = td_p / "aligned.apk"
