@@ -443,6 +443,8 @@ def _patch_raise_to_wake(sys_inner: Path, logger):
                         0x014b, 0x0100,                             # aput v1, v0, v1 (values[0] = 0.0f)
                         0x000e,                                     # return-void
                     ]
+                    units.extend([0x0000] * (0x8a - len(units)))    # pad up to catch Exception handler at 0x8a
+                    units.extend([0x000d, 0x000e])                  # move-exception v0; return-void
                     code_ofw = struct.pack(f"<{len(units)}H", *units)
                     _patch_jar_methods(
                         oplus_fw_jar,
