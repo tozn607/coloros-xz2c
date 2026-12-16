@@ -1376,9 +1376,12 @@ def _install_xz2c_first_stage_init(sar_root: Path, sys_inner: Path, target_sys_i
             dst_so.chmod(0o644)
             copied += 1
 
-    # 4. Copy transitive non-Bionic DT_NEEDED libs of xz2c init
+    # 4. Copy transitive non-Bionic DT_NEEDED libs of xz2c init & bpfloader
     bionic_set = set(bionic_libs)
     queue = [d for d in _dt_needed_elf64(src_init) if d not in bionic_set]
+    bpf_bin = sys_inner / "bin" / "bpfloader"
+    if bpf_bin.exists() and not bpf_bin.is_symlink():
+        queue.extend(d for d in _dt_needed_elf64(bpf_bin) if d not in bionic_set and d not in queue)
     seen = set(queue)
     tgt_lib64 = target_sys_inner / "lib64"
     while queue:
@@ -1395,6 +1398,21 @@ def _install_xz2c_first_stage_init(sar_root: Path, sys_inner: Path, target_sys_i
             if dep not in seen and dep not in bionic_set:
                 seen.add(dep)
                 queue.append(dep)
+
+    # 4b. Isolate xz2c bpfloader via /system/xinit/ld64 -> linker64
+    if bpf_bin.exists() and not bpf_bin.is_symlink():
+        ld64_link = xinit_dir / "ld64"
+        if ld64_link.is_symlink() or ld64_link.exists():
+            ld64_link.unlink(missing_ok=True)
+        os.symlink("linker64", ld64_link)
+        bpf_bytes = bpf_bin.read_bytes()
+        old_bpf_interp = b"/system/bin/linker64\x00"
+        new_bpf_interp = b"/system/xinit/ld64\x00\x00\x00"
+        assert len(old_bpf_interp) == len(new_bpf_interp)
+        if bpf_bytes.count(old_bpf_interp) == 1:
+            bpf_bin.write_bytes(bpf_bytes.replace(old_bpf_interp, new_bpf_interp, 1))
+            bpf_bin.chmod(0o755)
+            logger.info("  [+] Isolated /system/bin/bpfloader PT_INTERP -> /system/xinit/ld64")
 
     # 5. Repoint /init -> /system/xinit/init
     root_init = sar_root / "init"
@@ -1413,6 +1431,7 @@ def _install_xz2c_first_stage_init(sar_root: Path, sys_inner: Path, target_sys_i
                     "/system/xinit(/.*)?         u:object_r:system_file:s0\n"
                     "/system/xinit/init          u:object_r:init_exec:s0\n"
                     "/system/xinit/linker64      u:object_r:system_linker_exec:s0\n"
+                    "/system/xinit/ld64          u:object_r:system_linker_exec:s0\n"
                 )
 
     logger.info(f"  [+] Ported xz2c first-stage init -> /system/xinit/init ({copied} libs, /init -> /system/xinit/init)")
