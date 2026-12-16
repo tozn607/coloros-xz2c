@@ -413,6 +413,13 @@ def _patch_libui_gralloc2(sys_inner: Path, logger):
             logger.info(f"  [+] Bypassed API>35 gralloc4+ gate ({patched} site(s)) in {rel_path}")
 
 
+def _patch_gpuservice_ebpf(sys_inner: Path, logger):
+    """No-op GpuWorkeBPF::initialize() in libgpuserviceextimpl.so for Linux 4.9 (no gpu_work eBPF maps)."""
+    sym_name = "_ZN7android11GpuWorkeBPF10initializeEv"
+    for rel_path in ("system_ext/lib64/libgpuserviceextimpl.so", "system_ext/lib/libgpuserviceextimpl.so"):
+        _patch_elf_symbol_ret0(sys_inner / rel_path, sym_name, logger, "android::GpuWorkeBPF::initialize")
+
+
 def _patch_oplus_performance_hal(sys_inner: Path, logger):
     """No-op OplusPerformanceController::initHal() so MediaCodec/Audio don't block 5s/20s on missing IPerformance."""
     sym_name = "_ZN6vendor5oplus8hardware11performance26OplusPerformanceController7initHalEv"
@@ -1935,6 +1942,7 @@ def apply(context):
     _patch_libdmabufheap(sys_inner, logger)
     _patch_libprocessgroup_setup(sys_inner, logger)
     _patch_libui_gralloc2(sys_inner, logger)
+    _patch_gpuservice_ebpf(sys_inner, logger)
     _patch_oplus_performance_hal(sys_inner, logger)
     _patch_inputflinger_ex(sys_inner, logger)
     _patch_qti_updateprof(sys_inner, logger)
