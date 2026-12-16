@@ -818,7 +818,7 @@ class PortEngine:
                 else:
                     Logger.warn("  [!] fstab.qcom not found in ramdisk.cpio")
 
-            # 2. Patch cmdline in header to append androidboot.selinux=permissive
+            # 2. Patch cmdline in header to append androidboot.selinux=permissive + verbose kmsg
             hdr_file = tmp / "header"
             if hdr_file.exists():
                 hdr_txt = hdr_file.read_text(encoding="utf-8", errors="ignore")
@@ -826,11 +826,11 @@ class PortEngine:
                 for ln in hdr_txt.splitlines():
                     if ln.startswith("cmdline="):
                         val = ln[len("cmdline="):]
-                        val = re.sub(r"\s*androidboot\.selinux=\S+", "", val).strip()
-                        ln = f"cmdline={val} androidboot.selinux=permissive"
+                        val = re.sub(r"\s*(?:androidboot\.selinux|loglevel|printk\.devkmsg)=\S+", "", val).strip()
+                        ln = f"cmdline={val} androidboot.selinux=permissive loglevel=7 printk.devkmsg=on"
                     new_hdr_lines.append(ln)
                 hdr_file.write_text("\n".join(new_hdr_lines) + "\n", encoding="utf-8")
-                Logger.success("  [+] Set androidboot.selinux=permissive in boot.img cmdline")
+                Logger.success("  [+] Set androidboot.selinux=permissive loglevel=7 printk.devkmsg=on in boot.img cmdline")
 
             subprocess.run([str(MAGISKBOOT_BIN), "repack", str(work_boot), str(out_boot)], cwd=str(tmp), check=True)
 
