@@ -9,6 +9,7 @@ merged image fits within XZ2C's 6144 MiB system partition.
 import glob
 import os
 import shutil
+import zipfile
 from pathlib import Path
 
 
@@ -70,6 +71,22 @@ def apply(context):
                     shutil.move(str(src_app), str(dst_app))
                     restored += 1
                     logger.info(f"  [+] Restored {cat}/{del_sub}/{app_name} -> {cat}/app/{app_name}")
+                    # Extract compressed arm64 .so libs so system apps can dlopen them
+                    if not (dst_app / "lib" / "arm64").exists():
+                        for apk in dst_app.glob("*.apk"):
+                            with zipfile.ZipFile(apk) as zf:
+                                so_infos = [
+                                    i for i in zf.infolist()
+                                    if i.filename.startswith("lib/arm64-v8a/") and i.filename.endswith(".so")
+                                ]
+                                if any(i.compress_type != 0 for i in so_infos):
+                                    lib_out = dst_app / "lib" / "arm64"
+                                    lib_out.mkdir(parents=True, exist_ok=True)
+                                    for i in so_infos:
+                                        out_so = lib_out / Path(i.filename).name
+                                        out_so.write_bytes(zf.read(i.filename))
+                                        out_so.chmod(0o644)
+                                    logger.info(f"  [+] Extracted {len(so_infos)} compressed arm64 lib(s) for {app_name}")
                     break
     if restored:
         logger.success(f"Restored {restored} essential ColorOS app(s) from del-app.")
