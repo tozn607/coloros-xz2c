@@ -818,7 +818,22 @@ class PortEngine:
                 else:
                     Logger.warn("  [!] fstab.qcom not found in ramdisk.cpio")
 
-            # 2. Patch cmdline in header to append androidboot.selinux=permissive + verbose kmsg
+            # 2. Patch cmdline & os_version/os_patch_level in header (sync with donor build.prop for Keymaster 3.0)
+            os_ver = "17.0.0"
+            patch_lvl = "2026-11"
+            sys_bp = self._resolve_sar_root() / "system" / "build.prop"
+            if sys_bp.exists():
+                bp_txt = sys_bp.read_text(encoding="utf-8", errors="ignore")
+                m_rel = re.search(r"^ro\.build\.version\.release=([^\r\n]+)", bp_txt, re.MULTILINE)
+                if m_rel:
+                    parts = [p for p in m_rel.group(1).strip().split(".") if p.isdigit()]
+                    while len(parts) < 3:
+                        parts.append("0")
+                    os_ver = ".".join(parts[:3])
+                m_spl = re.search(r"^ro\.build\.version\.security_patch=(\d{4}-\d{2})", bp_txt, re.MULTILINE)
+                if m_spl:
+                    patch_lvl = m_spl.group(1)
+
             hdr_file = tmp / "header"
             if hdr_file.exists():
                 hdr_txt = hdr_file.read_text(encoding="utf-8", errors="ignore")
@@ -828,9 +843,13 @@ class PortEngine:
                         val = ln[len("cmdline="):]
                         val = re.sub(r"\s*(?:androidboot\.selinux|loglevel|printk\.devkmsg)=\S+", "", val).strip()
                         ln = f"cmdline={val} androidboot.selinux=permissive loglevel=7 printk.devkmsg=on"
+                    elif ln.startswith("os_version="):
+                        ln = f"os_version={os_ver}"
+                    elif ln.startswith("os_patch_level="):
+                        ln = f"os_patch_level={patch_lvl}"
                     new_hdr_lines.append(ln)
                 hdr_file.write_text("\n".join(new_hdr_lines) + "\n", encoding="utf-8")
-                Logger.success("  [+] Set androidboot.selinux=permissive loglevel=7 printk.devkmsg=on in boot.img cmdline")
+                Logger.success(f"  [+] Set cmdline + os_version={os_ver}, os_patch_level={patch_lvl} in boot.img header")
 
             subprocess.run([str(MAGISKBOOT_BIN), "repack", str(work_boot), str(out_boot)], cwd=str(tmp), check=True)
 
