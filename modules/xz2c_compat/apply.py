@@ -1062,7 +1062,12 @@ def _port_camera(sys_inner: Path, target_sys_inner: Path, logger):
     # Port 32-bit libEGL.so + configstore deps from target LineageOS for 32-bit Sony camera HAL
     # (prevents eglSubDriverAndroid.so SIGSEGV on eglCreateImageKHRImpl; zygote64 apps are unaffected)
     egl32_ported = 0
-    for lib_name in ("libEGL.so", "android.hardware.configstore@1.0.so", "android.hardware.configstore-utils.so"):
+    for lib_name in (
+        "libEGL.so",
+        "android.hardware.configstore@1.0.so",
+        "android.hardware.configstore@1.1.so",
+        "android.hardware.configstore-utils.so",
+    ):
         src_32 = target_sys_inner / "lib" / lib_name
         dst_32 = sys_inner / "lib" / lib_name
         if src_32.exists():
