@@ -1409,9 +1409,16 @@ def _convert_single_erofs_apex(
 
 
 def _convert_erofs_apexes_to_ext4(sys_inner: Path, base_dir: Path, bin_dir: Path, logger):
-    """Convert EROFS APEX payloads in /system/apex to EXT4 for Linux 4.9 compatibility."""
-    apex_dir = sys_inner / "apex"
-    if not apex_dir.is_dir():
+    """Convert EROFS APEX payloads in system/system_ext/product to EXT4 for Linux 4.9 compatibility."""
+    apex_dirs = [
+        d for d in (
+            sys_inner / "apex",
+            sys_inner / "system_ext" / "apex",
+            sys_inner / "product" / "apex",
+        )
+        if d.is_dir()
+    ]
+    if not apex_dirs:
         return
     mke2fs_bin = bin_dir / "mke2fs"
     e2fsdroid_bin = bin_dir / "e2fsdroid"
@@ -1433,8 +1440,8 @@ def _convert_erofs_apexes_to_ext4(sys_inner: Path, base_dir: Path, bin_dir: Path
         )
         pubkey_bytes = pubkey_path.read_bytes()
 
-    apex_files = sorted(apex_dir.glob("*.apex"))
-    logger.info(f"  [*] Converting EROFS APEXes in /system/apex to EXT4 ({len(apex_files)} candidates)...")
+    apex_files = sorted(ap for d in apex_dirs for ap in d.glob("*.apex"))
+    logger.info(f"  [*] Converting EROFS APEXes in system/system_ext/product to EXT4 ({len(apex_files)} candidates)...")
     converted = 0
     with ThreadPoolExecutor(max_workers=4) as pool:
         futs = [
