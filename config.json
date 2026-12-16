@@ -133,6 +133,7 @@
       "app/Colorx*",
       "app/CardService*",
       "app/CarLink*",
+      "app/TTSAccessibilityEngine*",
       "opex/Omoji.opex",
       "del-app/*",
       "priv-app/OplusGames*",
@@ -167,7 +168,11 @@
       "priv-app/NumberRecognition*",
       "priv-app/KeKeAppDetail*",
       "priv-app/HeyCast*",
-      "priv-app/ContentPortal*"
+      "priv-app/ContentPortal*",
+      "priv-app/OShare*",
+      "priv-app/BlackListApp*",
+      "priv-app/PhoneManager*",
+      "priv-app/Wallpapers*"
     ],
     "system": [
       "priv-app/LocalTransport*",
@@ -193,7 +198,9 @@
       "priv-app/DeepThinker*",
       "priv-app/DFS*",
       "app/OTA*",
-      "app/OplusEngineerNetwork*"
+      "app/OplusEngineerNetwork*",
+      "opex/NetworkAssistSys.opex",
+      "opex/odmf.opex"
     ]
   },
   "restore_del_apps": {
