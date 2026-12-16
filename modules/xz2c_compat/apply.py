@@ -1344,14 +1344,20 @@ def _install_xz2c_first_stage_init(sar_root: Path, sys_inner: Path, target_sys_i
     xinit_dir.chmod(0o755)
 
     # 1. Patch linker64 default library search path /system/lib64 -> /system/xinit
+    #    and bypass /linkerconfig/ld.config.txt -> /system/xinit/ld.config.txt
     linker_bytes = src_linker.read_bytes()
     old_lib = b"/system/lib64\x00"
     new_lib = b"/system/xinit\x00"
+    old_lcfg = b"/linkerconfig/ld.config.txt\x00"
+    new_lcfg = b"/system/xinit/ld.config.txt\x00"
     assert len(old_lib) == len(new_lib)
+    assert len(old_lcfg) == len(new_lcfg)
     if old_lib not in linker_bytes:
         raise RuntimeError("Expected /system/lib64\\0 in xz2c bootstrap linker64")
+    if old_lcfg not in linker_bytes:
+        raise RuntimeError("Expected /linkerconfig/ld.config.txt\\0 in xz2c bootstrap linker64")
     dst_linker = xinit_dir / "linker64"
-    dst_linker.write_bytes(linker_bytes.replace(old_lib, new_lib))
+    dst_linker.write_bytes(linker_bytes.replace(old_lib, new_lib).replace(old_lcfg, new_lcfg))
     dst_linker.chmod(0o755)
 
     # 2. Patch init PT_INTERP /system/bin/bootstrap/linker64 -> /system/xinit/linker64
@@ -1825,6 +1831,7 @@ def apply(context):
                 bpf_mount_target = "/apex/com.android.tethering/etc/bpf/mainline" if has_mainline_bpf else "/apex/com.android.tethering/etc/bpf"
                 rc_txt = rc_txt.replace(
                     "    exec_start bpfloader",
+                    f"    mount none /system/bin/netbpfload /apex/com.android.tethering/bin/netbpfload bind\n"
                     f"    mount none /system/etc/bpf_tethering {bpf_mount_target} bind\n"
                     "    mount none /system/lib64/xz2c_tethering/libnetd_updatable.so /apex/com.android.tethering/lib64/libnetd_updatable.so bind\n"
                     "    exec_start netbpfload_xz2c",
