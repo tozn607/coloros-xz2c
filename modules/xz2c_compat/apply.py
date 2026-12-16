@@ -1026,7 +1026,7 @@ def _install_stock_audio(sar_root: Path, sys_inner: Path, logger):
             if fp.is_file():
                 dst = dst_dir / fp.name
                 if not dst.exists():
-                    shutil.copy2(fp, dst)
+                    shutil.move(str(fp), str(dst))
                     dst.chmod(0o644)
                     copied += 1
     if copied:

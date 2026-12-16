@@ -92,7 +92,8 @@
       "priv-app/NewCallSdk*",
       "priv-app/AICallAssistant*",
       "priv-app/OVoiceManagerService*",
-      "overlay/*framework_res_overlay.display.product*"
+      "overlay/*framework_res_overlay.display.product*",
+      "res/engineermode*"
     ],
     "my_stock": [
       "app/Aod*",
@@ -122,6 +123,16 @@
       "app/Gleaner*",
       "app/MapComFrame*",
       "app/BeaconLink*",
+      "app/Pictorial*",
+      "app/AIMemory*",
+      "app/AssistantScreen*",
+      "app/ShareScreen*",
+      "app/AIWriter*",
+      "app/MCS*",
+      "app/SmartEngine*",
+      "app/Colorx*",
+      "app/CardService*",
+      "app/CarLink*",
       "opex/Omoji.opex",
       "del-app/*",
       "priv-app/OplusGames*",
@@ -142,7 +153,21 @@
       "priv-app/VideoGallery*",
       "priv-app/LockAssistant*",
       "priv-app/OCar*",
-      "priv-app/HeyTapSpeechAssist*"
+      "priv-app/HeyTapSpeechAssist*",
+      "priv-app/UMS*",
+      "priv-app/OPSynergy*",
+      "priv-app/KeKeUserCenterAccount*",
+      "priv-app/AccessoryFramework*",
+      "priv-app/MyDevices*",
+      "priv-app/FindMyPhone*",
+      "priv-app/CodeBook*",
+      "priv-app/DeviceHub*",
+      "priv-app/KeKeOplusThemeStore*",
+      "priv-app/game_settings*",
+      "priv-app/NumberRecognition*",
+      "priv-app/KeKeAppDetail*",
+      "priv-app/HeyCast*",
+      "priv-app/ContentPortal*"
     ],
     "system": [
       "priv-app/LocalTransport*",
@@ -162,7 +187,13 @@
       "app/OplusEngineerCamera*",
       "app/QCC*",
       "app/wifirftest*",
-      "app/OplusCommercialEngineerCamera*"
+      "app/OplusCommercialEngineerCamera*",
+      "priv-app/UpgradeGuide*",
+      "app/PostmanService*",
+      "priv-app/DeepThinker*",
+      "priv-app/DFS*",
+      "app/OTA*",
+      "app/OplusEngineerNetwork*"
     ]
   },
   "restore_del_apps": {
