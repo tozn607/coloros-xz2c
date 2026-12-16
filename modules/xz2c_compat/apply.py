@@ -1807,41 +1807,49 @@ def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir:
     """Install Google Play Store (Phonesky) from Global ColorOS 17 donor and strip CN GMS blocks."""
     cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
     if not cache_apk.exists():
-        cph_zips = sorted((base_dir / "input").glob("CPH2865*.zip"))
-        if not cph_zips:
-            logger.warn("  [!] Neither cached Phonesky.apk nor CPH2865*.zip found; skipping Play Store install.")
-            return
-        from engine.extractors import extract_payload_from_zip
-        with tempfile.TemporaryDirectory(prefix="cph_gms_") as td:
-            td_p = Path(td)
-            extract_payload_from_zip(
-                cph_zips[0],
-                td_p / "parts",
-                target_partitions={"my_product"},
-                zstd_bin=bin_dir / "zstd",
-            )
-            img = td_p / "parts" / "my_product.img"
-            if img.exists():
-                unpack_image(img, td_p / "unpacked", bin_dir)
-                for cand in (
-                    td_p / "unpacked" / "my_product" / "priv-app" / "Phonesky" / "Phonesky.apk",
-                    td_p / "unpacked" / "priv-app" / "Phonesky" / "Phonesky.apk",
-                ):
-                    if cand.exists():
-                        cache_apk.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(cand, cache_apk)
-                        break
+        sibling_cache = base_dir.parent / "coloros-xz1-ace3" / "work" / "gms_cache" / "Phonesky" / "Phonesky.apk"
+        if sibling_cache.exists():
+            cache_apk.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(sibling_cache, cache_apk)
+            logger.info(f"  [+] Reused cached Phonesky.apk from {sibling_cache}")
 
     if not cache_apk.exists():
-        logger.warn("  [!] Phonesky.apk could not be located; skipping Play Store install.")
-        return
+        cph_zips = sorted((base_dir / "input").glob("CPH2865*.zip")) or sorted(
+            (base_dir.parent / "coloros-xz1" / "input").glob("CPH2865*.zip")
+        )
+        if cph_zips:
+            from engine.extractors import extract_payload_from_zip
+            with tempfile.TemporaryDirectory(prefix="cph_gms_") as td:
+                td_p = Path(td)
+                extract_payload_from_zip(
+                    cph_zips[0],
+                    td_p / "parts",
+                    target_partitions={"my_product"},
+                    zstd_bin=bin_dir / "zstd",
+                )
+                img = td_p / "parts" / "my_product.img"
+                if img.exists():
+                    unpack_image(img, td_p / "unpacked", bin_dir)
+                    for cand in (
+                        td_p / "unpacked" / "my_product" / "priv-app" / "Phonesky" / "Phonesky.apk",
+                        td_p / "unpacked" / "priv-app" / "Phonesky" / "Phonesky.apk",
+                    ):
+                        if cand.exists():
+                            cache_apk.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(cand, cache_apk)
+                            break
+        else:
+            logger.warn("  [!] Neither cached Phonesky.apk nor CPH2865*.zip found; skipping Play Store APK copy.")
 
     my_prod = sar_root / "my_product"
-    dst_dir = my_prod / "priv-app" / "Phonesky"
-    dst_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(cache_apk, dst_dir / "Phonesky.apk")
-    (dst_dir / "Phonesky.apk").chmod(0o644)
-    logger.info("  [+] Installed Google Play Store -> /my_product/priv-app/Phonesky/Phonesky.apk")
+    if cache_apk.exists():
+        dst_dir = my_prod / "priv-app" / "Phonesky"
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cache_apk, dst_dir / "Phonesky.apk")
+        (dst_dir / "Phonesky.apk").chmod(0o644)
+        logger.info("  [+] Installed Google Play Store -> /my_product/priv-app/Phonesky/Phonesky.apk")
+    else:
+        logger.warn("  [!] Phonesky.apk could not be located; skipping Play Store APK install (still stripping CN GMS/WebView overlay).")
 
     updater_dir = my_prod / "priv-app" / "GooglePlayServicesUpdater"
     if updater_dir.exists():
