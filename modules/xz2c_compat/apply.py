@@ -1059,6 +1059,20 @@ def _patch_sony_surface_alloc(so_path: Path, logger):
 
 def _port_camera(sys_inner: Path, target_sys_inner: Path, logger):
     """Port Sony Camera (SemcCameraUI) if available, otherwise LineageOS Aperture camera from target base."""
+    # Port 32-bit libEGL.so + configstore deps from target LineageOS for 32-bit Sony camera HAL
+    # (prevents eglSubDriverAndroid.so SIGSEGV on eglCreateImageKHRImpl; zygote64 apps are unaffected)
+    egl32_ported = 0
+    for lib_name in ("libEGL.so", "android.hardware.configstore@1.0.so", "android.hardware.configstore-utils.so"):
+        src_32 = target_sys_inner / "lib" / lib_name
+        dst_32 = sys_inner / "lib" / lib_name
+        if src_32.exists():
+            dst_32.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_32, dst_32)
+            dst_32.chmod(0o644)
+            egl32_ported += 1
+    if egl32_ported:
+        logger.info(f"  [+] Ported {egl32_ported} 32-bit EGL/configstore lib(s) for Sony camera HAL")
+
     semc_dir = target_sys_inner / "priv-app" / "SemcCameraUI-xxhdpi-release"
     if not semc_dir.exists():
         ported_aperture = 0
@@ -1158,22 +1172,7 @@ def _port_camera(sys_inner: Path, target_sys_inner: Path, logger):
     _patch_sony_surface_alloc(sys_inner / "priv-app" / "SemcCameraUI-xxhdpi-release" / "lib" / "arm64" / "libimageprocessorjni.so", logger)
     _patch_sony_surface_alloc(dst_lib64 / "libcacao_client.so", logger)
 
-    # Port 32-bit libEGL.so + configstore deps from target LineageOS for 32-bit Sony camera HAL
-    # (prevents eglSubDriverAndroid.so SIGSEGV on eglCreateImageKHRImpl; zygote64 apps are unaffected)
-    egl32_ported = 0
-    for lib_name in ("libEGL.so", "android.hardware.configstore@1.0.so", "android.hardware.configstore-utils.so"):
-        src_32 = target_sys_inner / "lib" / lib_name
-        dst_32 = sys_inner / "lib" / lib_name
-        if src_32.exists():
-            dst_32.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_32, dst_32)
-            dst_32.chmod(0o644)
-            egl32_ported += 1
-
-    logger.info(
-        f"  [+] Ported Sony Camera ({copied_apps} app(s), {ported_libs} native lib64 deps, "
-        f"{egl32_ported} 32-bit EGL/configstore libs, Sony JARs & permissions)"
-    )
+    logger.info(f"  [+] Ported Sony Camera ({copied_apps} app(s), {ported_libs} native lib64 deps, Sony JARs & permissions)")
 
 
 def _fix_nfc_compat(sys_inner: Path, target_sys_inner: Path, logger):
