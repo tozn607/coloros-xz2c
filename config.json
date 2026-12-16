@@ -93,7 +93,10 @@
       "priv-app/AICallAssistant*",
       "priv-app/OVoiceManagerService*",
       "overlay/*framework_res_overlay.display.product*",
-      "res/engineermode*"
+      "res/engineermode*",
+      "res/audio*",
+      "etc/aisubsystem*",
+      "etc/breenospeech2*"
     ],
     "my_stock": [
       "app/Aod*",
@@ -132,6 +135,7 @@
       "app/Colorx*",
       "app/CardService*",
       "app/CarLink*",
+      "app/OWork*",
       "app/TTSAccessibilityEngine*",
       "opex/Omoji.opex",
       "del-app/*",
@@ -168,6 +172,7 @@
       "priv-app/ContentPortal*",
       "priv-app/OShare*",
       "priv-app/BlackListApp*",
+      "priv-app/DCS*",
       "priv-app/PhoneManager*"
     ],
     "system": [
@@ -194,6 +199,8 @@
       "priv-app/DeepThinker*",
       "priv-app/DFS*",
       "app/OplusEngineerNetwork*",
+      "app/OplusCommercialEngineerMode*",
+      "app/OTrace*",
       "opex/NetworkAssistSys.opex",
       "opex/odmf.opex"
     ]
