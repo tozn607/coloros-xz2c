@@ -170,6 +170,13 @@ def _patch_dex_methods(dex_bytes: bytes, patches: dict[tuple[str, str], bytes], 
                             pos_in_ins = ins_slice.index(old_b)
                             data[ins_start + pos_in_ins:ins_start + pos_in_ins + len(new_b)] = new_b
                             applied.append(key)
+                    elif isinstance(spec, tuple) and len(spec) == 2 and spec[0] == "notry":
+                        new_b = spec[1]
+                        if insns_size * 2 >= len(new_b):
+                            padded = new_b + b"\x00" * (insns_size * 2 - len(new_b))
+                            data[ins_start:ins_start + len(padded)] = padded
+                            struct.pack_into("<H", data, code_off + 6, 0)
+                            applied.append(key)
                     elif isinstance(spec, tuple):
                         expected_prefix, new_prefix = spec
                         if insns_size * 2 >= len(expected_prefix) and len(expected_prefix) == len(new_prefix):
@@ -303,6 +310,152 @@ def _patch_framework_jar(sys_inner: Path, logger):
         ("Landroid/os/PerformanceManager;", "getPerformanceService"): bytes.fromhex("12001100"),
     }
     _patch_jar_methods(sys_inner / "framework" / "framework.jar", patches, logger)
+
+
+def _dex_resolve(dex: bytes, types=(), methods=(), fields=()):
+    """Resolve type, method, and field indices by descriptor/name/proto in a DEX buffer."""
+    str_off = struct.unpack_from("<I", dex, 60)[0]
+    typ_sz, typ_off = struct.unpack_from("<II", dex, 64)
+    pro_off = struct.unpack_from("<I", dex, 76)[0]
+    fld_sz, fld_off = struct.unpack_from("<II", dex, 80)
+    met_sz, met_off = struct.unpack_from("<II", dex, 88)
+
+    def gs(idx):
+        off = struct.unpack_from("<I", dex, str_off + idx * 4)[0]
+        _, pos = _read_uleb128(dex, off)
+        return dex[pos:dex.index(b"\x00", pos)].decode("utf-8", "replace")
+
+    def gt(idx):
+        return gs(struct.unpack_from("<I", dex, typ_off + idx * 4)[0])
+
+    def gp(idx):
+        _, ret_idx, params_off = struct.unpack_from("<III", dex, pro_off + idx * 12)
+        params = []
+        if params_off:
+            cnt = struct.unpack_from("<I", dex, params_off)[0]
+            for k in range(cnt):
+                params.append(gt(struct.unpack_from("<H", dex, params_off + 4 + k * 2)[0]))
+        return f"({''.join(params)}){gt(ret_idx)}"
+
+    t_map = {t: None for t in types}
+    if t_map:
+        for i in range(typ_sz):
+            name = gt(i)
+            if name in t_map:
+                t_map[name] = i
+
+    m_map = {m: None for m in methods}
+    if m_map:
+        for i in range(met_sz):
+            c_idx, p_idx, n_idx = struct.unpack_from("<HHI", dex, met_off + i * 8)
+            key = (gt(c_idx), gs(n_idx), gp(p_idx))
+            if key in m_map:
+                m_map[key] = i
+
+    f_map = {f: None for f in fields}
+    if f_map:
+        for i in range(fld_sz):
+            c_idx, ft_idx, n_idx = struct.unpack_from("<HHI", dex, fld_off + i * 8)
+            key = (gt(c_idx), gs(n_idx), gt(ft_idx))
+            if key in f_map:
+                f_map[key] = i
+
+    return t_map, m_map, f_map
+
+
+def _patch_raise_to_wake(sys_inner: Path, logger):
+    """Port Raise to Wake to XZ2c by bridging Oplus pickup sensor (0x1004b) -> hardware sns_tilt Wakeup (22)."""
+    fw_jar = sys_inner / "framework" / "framework.jar"
+    if fw_jar.exists():
+        with zipfile.ZipFile(fw_jar, "r") as zf:
+            if "classes2.dex" in zf.namelist():
+                dex2 = zf.read("classes2.dex")
+                t_map, m_map, _ = _dex_resolve(
+                    dex2,
+                    types=("Ljava/util/ArrayList;", "Landroid/hardware/Sensor;"),
+                    methods=(
+                        ("Landroid/hardware/SensorManager;", "getFullSensorList", "()Ljava/util/List;"),
+                        ("Ljava/util/ArrayList;", "<init>", "()V"),
+                        ("Ljava/util/List;", "iterator", "()Ljava/util/Iterator;"),
+                        ("Ljava/util/Iterator;", "hasNext", "()Z"),
+                        ("Ljava/util/Iterator;", "next", "()Ljava/lang/Object;"),
+                        ("Landroid/hardware/Sensor;", "getType", "()I"),
+                        ("Ljava/util/List;", "add", "(Ljava/lang/Object;)Z"),
+                        ("Ljava/util/Collections;", "unmodifiableList", "(Ljava/util/List;)Ljava/util/List;"),
+                    ),
+                )
+                if all(v is not None for v in (*t_map.values(), *m_map.values())):
+                    units = [
+                        0x0014, 0x004b, 0x0001,                     # const v0, 0x1004b (Oplus pickup)
+                        0x0733, 0x0004,                             # if-ne v7, v0, +4 -> @7
+                        0x0713, 22,                                 # const/16 v7, 22 (TYPE_TILT_DETECTOR)
+                        0x106e, m_map[("Landroid/hardware/SensorManager;", "getFullSensorList", "()Ljava/util/List;")], 0x0006,
+                        0x000c,                                     # move-result-object v0
+                        0xf112,                                     # const/4 v1, -1
+                        0x1733, 0x0003,                             # if-ne v7, v1, +3 -> @15
+                        0x0011,                                     # return-object v0
+                        0x0122, t_map["Ljava/util/ArrayList;"],     # new-instance v1, ArrayList
+                        0x1070, m_map[("Ljava/util/ArrayList;", "<init>", "()V")], 0x0001,
+                        0x1072, m_map[("Ljava/util/List;", "iterator", "()Ljava/util/Iterator;")], 0x0000,
+                        0x020c,                                     # move-result-object v2
+                        0x1072, m_map[("Ljava/util/Iterator;", "hasNext", "()Z")], 0x0002,
+                        0x030a,                                     # move-result v3
+                        0x0338, 0x0012,                             # if-eqz v3, +18 -> @46
+                        0x1072, m_map[("Ljava/util/Iterator;", "next", "()Ljava/lang/Object;")], 0x0002,
+                        0x030c,                                     # move-result-object v3
+                        0x031f, t_map["Landroid/hardware/Sensor;"],   # check-cast v3, Sensor
+                        0x106e, m_map[("Landroid/hardware/Sensor;", "getType", "()I")], 0x0003,
+                        0x040a,                                     # move-result v4
+                        0x7433, 0x0005,                             # if-ne v4, v7, +5 -> @45
+                        0x2072, m_map[("Ljava/util/List;", "add", "(Ljava/lang/Object;)Z")], 0x0031,
+                        0xeb28,                                     # goto -21 -> @24
+                        0x1071, m_map[("Ljava/util/Collections;", "unmodifiableList", "(Ljava/util/List;)Ljava/util/List;")], 0x0001,
+                        0x010c,                                     # move-result-object v1
+                        0x0111,                                     # return-object v1
+                    ]
+                    code_fw = struct.pack(f"<{len(units)}H", *units)
+                    _patch_jar_methods(
+                        fw_jar,
+                        {("Landroid/hardware/SensorManager;", "getSensorList"): ("notry", code_fw)},
+                        logger,
+                    )
+                else:
+                    logger.warn("  [!] Missing DEX symbols in framework.jar for SensorManager.getSensorList; skipping raise-to-wake remap.")
+
+    oplus_fw_jar = sys_inner / "framework" / "oplus-framework.jar"
+    if oplus_fw_jar.exists():
+        with zipfile.ZipFile(oplus_fw_jar, "r") as zf:
+            if "classes.dex" in zf.namelist():
+                dex1 = zf.read("classes.dex")
+                _, m_map, f_map = _dex_resolve(
+                    dex1,
+                    methods=(("Landroid/hardware/Sensor;", "getType", "()I"),),
+                    fields=(("Landroid/hardware/SensorEvent;", "values", "[F"),),
+                )
+                if all(v is not None for v in (*m_map.values(), *f_map.values())):
+                    units = [
+                        0x0938, 0x0016,                             # if-eqz v9, +22 -> @22
+                        0x0a38, 0x0014,                             # if-eqz v10, +20 -> @22
+                        0x106e, m_map[("Landroid/hardware/Sensor;", "getType", "()I")], 0x0009,
+                        0x000a,                                     # move-result v0
+                        0x0113, 22,                                 # const/16 v1, 22
+                        0x1033, 0x000c,                             # if-ne v0, v1, +12 -> @22
+                        0xa054, f_map[("Landroid/hardware/SensorEvent;", "values", "[F")],
+                        0x0038, 0x0008,                             # if-eqz v0, +8 -> @22
+                        0x0121,                                     # array-length v1, v0
+                        0x013d, 0x0005,                             # if-lez v1, +5 -> @22
+                        0x0112,                                     # const/4 v1, 0
+                        0x014b, 0x0100,                             # aput v1, v0, v1 (values[0] = 0.0f)
+                        0x000e,                                     # return-void
+                    ]
+                    code_ofw = struct.pack(f"<{len(units)}H", *units)
+                    _patch_jar_methods(
+                        oplus_fw_jar,
+                        {("Landroid/hardware/SystemSensorManagerExtImpl$StaticExtImpl;", "injectForSmartOrientation"): code_ofw},
+                        logger,
+                    )
+                else:
+                    logger.warn("  [!] Missing DEX symbols in oplus-framework.jar for injectForSmartOrientation; skipping.")
 
 
 def _patch_services_jar(sys_inner: Path, logger):
@@ -796,7 +949,6 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "oplus.hardware.vibrator_style_switch",
                 "oplus.software.vibrator_luxunvibrator",
                 "oplus.software.face_closeeye_detect",
-                "oplus.software.wake_up_arouse_support",
                 "oplus.software.gesture_proximitysensor",
             ],
         ),
@@ -892,29 +1044,11 @@ def _strip_oplus_features(sar_root: Path, logger):
     feat_android_xml = sar_root / "my_product" / "etc" / "permissions" / "oplus.feature.android.xml"
     if feat_android_xml.exists():
         txt = feat_android_xml.read_text(encoding="utf-8", errors="ignore")
-        add_tags = []
-        for feat in (
-            "oplus.software.wake_up_arouse_unsupport",
-            "oplus.software.disable_aod_open_double_tap_enable",
-        ):
-            if feat not in txt:
-                add_tags.append(f'    <oplus-feature name="{feat}" />')
-        if add_tags and "</oplus-config>" in txt:
-            txt = txt.replace("</oplus-config>", "\n".join(add_tags) + "\n</oplus-config>", 1)
+        feat = "oplus.software.disable_aod_open_double_tap_enable"
+        if feat not in txt and "</oplus-config>" in txt:
+            txt = txt.replace("</oplus-config>", f'    <oplus-feature name="{feat}" />\n</oplus-config>', 1)
             feat_android_xml.write_text(txt, encoding="utf-8")
-            logger.info("  [+] Disabled unsupported raise-to-wake and screen-off double-tap in oplus.feature.android.xml")
-
-    app_feat_xml = sar_root / "my_product" / "etc" / "extension" / "com.oplus.app-features.xml"
-    if app_feat_xml.exists():
-        txt = app_feat_xml.read_text(encoding="utf-8", errors="ignore")
-        if "com.oplus.gesture.hide_somatosensory_function" not in txt and "</extend_features>" in txt:
-            txt = txt.replace(
-                "</extend_features>",
-                '\t<app_feature name="com.oplus.gesture.hide_somatosensory_function" />\n</extend_features>',
-                1,
-            )
-            app_feat_xml.write_text(txt, encoding="utf-8")
-            logger.info("  [+] Added com.oplus.gesture.hide_somatosensory_function to com.oplus.app-features.xml")
+            logger.info("  [+] Disabled unsupported screen-off double-tap in oplus.feature.android.xml")
 
 
 def _patch_fstab_text(txt: str, fs_type: str = "ext4") -> str:
@@ -2251,6 +2385,7 @@ def apply(context):
     _patch_oplus_services_jar(sys_inner, logger)
     _patch_oplus_wifi_service_jar(sys_inner, logger)
     _patch_framework_jar(sys_inner, logger)
+    _patch_raise_to_wake(sys_inner, logger)
     _patch_services_jar(sys_inner, logger)
     _disable_incompatible_services(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
