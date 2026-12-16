@@ -1817,9 +1817,21 @@ def apply(context):
                 dst_netd_dir = sys_inner / "lib64" / "xz2c_tethering"
                 dst_netd_dir.mkdir(parents=True, exist_ok=True)
                 dst_netd_upd = dst_netd_dir / "libnetd_updatable.so"
-                shutil.copy2(src_netd_upd, dst_netd_upd)
-                dst_netd_upd.chmod(0o644)
-                logger.info("  [+] Ported xz2c 4.9-compatible /system/lib64/xz2c_tethering/libnetd_updatable.so")
+                upd_bytes = src_netd_upd.read_bytes()
+                old_fmt = b"_ZN3fmt3v117vformatENS0_17basic_string_viewIcEENS0_17basic_format_argsINS0_7contextEEE\x00"
+                new_fmt = b"_ZN3fmt3v127vformatENS0_17basic_string_viewIcEENS0_17basic_format_argsINS0_7contextEEE\x00"
+                assert len(old_fmt) == len(new_fmt)
+                if old_fmt in upd_bytes:
+                    upd_bytes = upd_bytes.replace(old_fmt, new_fmt)
+                    dst_netd_upd.write_bytes(upd_bytes)
+                    dst_netd_upd.chmod(0o644)
+                    logger.info("  [+] Ported xz2c 4.9-compatible /system/lib64/xz2c_tethering/libnetd_updatable.so (patched fmt::v11 -> v12)")
+                elif new_fmt in upd_bytes:
+                    dst_netd_upd.write_bytes(upd_bytes)
+                    dst_netd_upd.chmod(0o644)
+                    logger.info("  [+] Ported xz2c 4.9-compatible /system/lib64/xz2c_tethering/libnetd_updatable.so")
+                else:
+                    raise RuntimeError("Expected fmt::v11::vformat symbol in xz2c libnetd_updatable.so")
 
         nbpf_rc = sys_inner / "etc" / "init" / "netbpfload.rc"
         if nbpf_rc.exists():
