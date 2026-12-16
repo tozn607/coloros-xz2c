@@ -437,7 +437,7 @@ def _patch_metadata_tmpfs(sys_inner: Path, logger):
     txt = txt.replace(
         anchor,
         "    # xz2c has no /metadata partition; mount tmpfs for aconfigd/apexd/vold\n"
-        "    mount tmpfs tmpfs /metadata mode=0755,uid=0,gid=0,nosuid,nodev\n"
+        "    mount tmpfs tmpfs /metadata nosuid nodev mode=0755,uid=0,gid=0\n"
         + anchor,
         1,
     )
