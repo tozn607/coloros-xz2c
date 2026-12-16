@@ -161,7 +161,6 @@
       "priv-app/MyDevices*",
       "priv-app/CodeBook*",
       "priv-app/DeviceHub*",
-      "priv-app/KeKeOplusThemeStore*",
       "priv-app/game_settings*",
       "priv-app/NumberRecognition*",
       "priv-app/KeKeAppDetail*",
@@ -169,8 +168,7 @@
       "priv-app/ContentPortal*",
       "priv-app/OShare*",
       "priv-app/BlackListApp*",
-      "priv-app/PhoneManager*",
-      "priv-app/Wallpapers*"
+      "priv-app/PhoneManager*"
     ],
     "system": [
       "priv-app/LocalTransport*",
