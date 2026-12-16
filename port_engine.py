@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-ColorOS 17 Porting Engine for Sony Xperia XZ1 (poplar / msm8998)
+ColorOS 17 Porting Engine for Sony Xperia XZ2 Compact (xz2c / sdm845)
 Donor : OnePlus Ace 3 (PJE110) - ColorOS 17 (Android 17 / SDK 37)
-Base  : LineageOS 24.0 (poplar) - Android 17 / Linux 4.19
+Base  : LineageOS 22.2 (xz2c) - Android 15 / Linux 4.9
 """
 
 import argparse
@@ -40,6 +40,8 @@ CHECKPOINT_FILE = BASE_DIR / ".neva_checkpoint.json"
 
 MKFS_EROFS_BIN = BIN_DIR / "mkfs.erofs"
 EXTRACT_EROFS_BIN = BIN_DIR / "extract.erofs"
+MKE2FS_BIN = BIN_DIR / "mke2fs"
+E2FSDROID_BIN = BIN_DIR / "e2fsdroid"
 MAGISKBOOT_BIN = BIN_DIR / "magiskboot"
 IMG2SIMG_BIN = BIN_DIR / "img2simg"
 BROTLI_BIN = BIN_DIR / "brotli"
@@ -143,17 +145,18 @@ class PortEngine:
             Logger.error(f"Could not locate both target ({target_codename}) and donor ({donor_model}) zips in {INPUT_DIR}")
             sys.exit(1)
 
-        Logger.success(f"Target Base (poplar): {target_zip.name} ({target_zip.stat().st_size / (1024**3):.2f} GB)")
+        Logger.success(f"Target Base ({self.config['target_device']['codename']}): {target_zip.name} ({target_zip.stat().st_size / (1024**3):.2f} GB)")
         Logger.success(f"Donor ROM (ColorOS):  {donor_zip.name} ({donor_zip.stat().st_size / (1024**3):.2f} GB)")
         self.target_zip = target_zip
         self.donor_zip = donor_zip
         return target_zip, donor_zip
 
     # ------------------------------------------------------------------
-    # Stage 2: Extract Target Base (poplar LineageOS 24.0)
+    # Stage 2: Extract Target Base (xz2c LineageOS 22.2)
     # ------------------------------------------------------------------
     def stage_extract_target(self):
-        Logger.header("STAGE 2: EXTRACT TARGET BASE (POPLAR LINEAGEOS 24.0)")
+        codename = self.config["target_device"]["codename"]
+        Logger.header(f"STAGE 2: EXTRACT TARGET BASE ({codename.upper()})")
         if self.checkpoint.is_done("stage_extract_target") and self.force_step != "extract_target":
             if all((self.target_part_dir / f).exists() for f in ("boot.img", "system.img", "vendor.img")):
                 Logger.info("Target base partitions already extracted (checkpoint). Skipping.")
@@ -161,12 +164,23 @@ class PortEngine:
 
         self.target_part_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(self.target_zip, "r") as z:
-            boot_out = self.target_part_dir / "boot.img"
-            boot_out.write_bytes(z.read("boot.img"))
-            Logger.success(f"Extracted boot.img ({boot_out.stat().st_size / (1024**2):.1f} MB)")
+            has_payload = "payload.bin" in z.namelist()
 
-        for part in ("system", "vendor"):
-            extract_sdat_br(self.target_zip, part, self.target_part_dir / f"{part}.img", brotli_bin=BROTLI_BIN)
+        if has_payload:
+            extract_payload_from_zip(
+                self.target_zip,
+                self.target_part_dir,
+                target_partitions={"boot", "dtbo", "vbmeta", "system", "vendor"},
+                zstd_bin=ZSTD_BIN,
+            )
+        else:
+            with zipfile.ZipFile(self.target_zip, "r") as z:
+                boot_out = self.target_part_dir / "boot.img"
+                boot_out.write_bytes(z.read("boot.img"))
+                Logger.success(f"Extracted boot.img ({boot_out.stat().st_size / (1024**2):.1f} MB)")
+
+            for part in ("system", "vendor"):
+                extract_sdat_br(self.target_zip, part, self.target_part_dir / f"{part}.img", brotli_bin=BROTLI_BIN)
 
         self.checkpoint.mark_done("stage_extract_target")
 
@@ -505,8 +519,83 @@ class PortEngine:
                 return False
         return True
 
+    def _measure_tree(self, src_dir: Path):
+        """Return (total_bytes, inode_count) for all entries under src_dir."""
+        total_bytes = 0
+        inode_count = 1
+        for root, dirs, files in os.walk(src_dir, followlinks=False):
+            inode_count += len(dirs) + len(files)
+            for fn in files:
+                fp = Path(root) / fn
+                if not fp.is_symlink():
+                    try:
+                        total_bytes += fp.stat().st_size
+                    except OSError:
+                        pass
+        return total_bytes, inode_count
+
+    def _pack_ext4_system(self, src_dir: Path, raw_sys: Path, clean_fc: Path, clean_fs: Path, max_size: int):
+        """Create and populate an EXT4 system.img using mke2fs + e2fsdroid."""
+        content_bytes, inode_count = self._measure_tree(src_dir)
+        block_size = self.config["target_device"].get("block_size", 4096)
+        img_size = max(content_bytes + 256 * 1024 * 1024, int(content_bytes * 1.12))
+        img_size = ((img_size + block_size - 1) // block_size) * block_size
+
+        if img_size > max_size:
+            if content_bytes + 64 * 1024 * 1024 <= max_size:
+                img_size = (max_size // block_size) * block_size
+            else:
+                Logger.error(
+                    f"system tree ({content_bytes / (1024**2):.1f} MB) + EXT4 overhead exceeds "
+                    f"partition limit ({max_size / (1024**2):.1f} MB)! Add more debloat targets to config.json."
+                )
+                sys.exit(1)
+
+        num_inodes = max(inode_count + 4096, int(inode_count * 1.15))
+        total_blocks = img_size // block_size
+
+        Logger.info(
+            f"Packing merged ColorOS system.img as EXT4 ({img_size / (1024**2):.1f} MB, "
+            f"{inode_count} inodes -> {num_inodes} allocated)..."
+        )
+        t0 = time.time()
+        mke2fs_cmd = [
+            str(MKE2FS_BIN),
+            "-t", "ext4",
+            "-b", str(block_size),
+            "-L", "/",
+            "-O", "^has_journal,ext_attr,dir_index,filetype,extent,sparse_super,large_file,huge_file,uninit_bg,dir_nlink,extra_isize",
+            "-m", "0",
+            "-N", str(num_inodes),
+            "-F", str(raw_sys),
+            str(total_blocks),
+        ]
+        subprocess.run(mke2fs_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        e2fsdroid_cmd = [
+            str(E2FSDROID_BIN),
+            "-T", "0",
+            "-C", str(clean_fs),
+            "-S", str(clean_fc),
+            "-f", str(src_dir),
+            "-a", "/",
+            str(raw_sys),
+        ]
+        res = subprocess.run(e2fsdroid_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if res.returncode != 0:
+            Logger.error(f"e2fsdroid failed:\n{res.stderr or res.stdout}")
+            sys.exit(1)
+
+        with open(raw_sys, "rb") as f:
+            f.seek(1080)
+            if struct.unpack("<H", f.read(2))[0] != 0xEF53:
+                Logger.error("Generated system_raw.img failed EXT4 superblock magic verification!")
+                sys.exit(1)
+        Logger.info(f"Raw EXT4 system.img: {raw_sys.stat().st_size / (1024**2):.1f} MB (limit: {max_size / (1024**2):.1f} MB) in {time.time() - t0:.1f}s")
+
     def stage_repack_system(self, sparse=True):
-        Logger.header("STAGE 6: REPACK SYSTEM (EROFS) & PREPARE VENDOR")
+        fs_type = self.config["target_device"].get("system_fs_type", "ext4").lower()
+        Logger.header(f"STAGE 6: REPACK SYSTEM ({fs_type.upper()}) & PREPARE VENDOR")
         out_sys = OUTPUT_DIR / "system.img"
         out_ven = OUTPUT_DIR / "vendor.img"
         if self.checkpoint.is_done("stage_repack_system") and self.force_step != "repack":
@@ -516,45 +605,48 @@ class PortEngine:
 
         src_dir = self._resolve_sar_root()
         clean_fc, clean_fs = self.build_merged_erofs_configs(src_dir)
-        comp_algo = self.config["target_device"].get("erofs_compression", "lz4")
+        max_size = self.config["target_device"]["system_partition_size"]
         raw_sys = WORK_DIR / "system_raw.img"
         raw_sys.unlink(missing_ok=True)
 
-        cmd = [
-            str(MKFS_EROFS_BIN),
-            "-b", "4096",
-            "--workers=1",
-            "-z", comp_algo,
-            "--file-contexts", str(clean_fc),
-            "--fs-config-file", str(clean_fs),
-            str(raw_sys),
-            str(src_dir),
-        ]
+        if fs_type == "ext4":
+            self._pack_ext4_system(src_dir, raw_sys, clean_fc, clean_fs, max_size)
+        else:
+            comp_algo = self.config["target_device"].get("erofs_compression", "lz4")
+            cmd = [
+                str(MKFS_EROFS_BIN),
+                "-b", "4096",
+                "--workers=1",
+                "-z", comp_algo,
+                "--file-contexts", str(clean_fc),
+                "--fs-config-file", str(clean_fs),
+                str(raw_sys),
+                str(src_dir),
+            ]
 
-        Logger.info(f"Packing merged ColorOS system.img with mkfs.erofs (-z {comp_algo})...")
-        t0 = time.time()
-        for attempt in range(1, 11):
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            built = res.returncode == 0 or "Build completed." in (res.stdout or "") or "Build completed." in (res.stderr or "")
-            if built and raw_sys.exists() and raw_sys.stat().st_size > 0:
-                self.fix_erofs_cross_block_symlinks(raw_sys)
-                if self.verify_erofs_image(raw_sys):
-                    break
-                raw_sys.unlink(missing_ok=True)
-            if attempt == 10:
-                Logger.error(f"mkfs.erofs failed after 10 attempts:\n{res.stderr or res.stdout}")
+            Logger.info(f"Packing merged ColorOS system.img with mkfs.erofs (-z {comp_algo})...")
+            t0 = time.time()
+            for attempt in range(1, 11):
+                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                built = res.returncode == 0 or "Build completed." in (res.stdout or "") or "Build completed." in (res.stderr or "")
+                if built and raw_sys.exists() and raw_sys.stat().st_size > 0:
+                    self.fix_erofs_cross_block_symlinks(raw_sys)
+                    if self.verify_erofs_image(raw_sys):
+                        break
+                    raw_sys.unlink(missing_ok=True)
+                if attempt == 10:
+                    Logger.error(f"mkfs.erofs failed after 10 attempts:\n{res.stderr or res.stdout}")
+                    sys.exit(1)
+                time.sleep(1)
+
+            raw_size = raw_sys.stat().st_size
+            Logger.info(f"Raw EROFS system.img: {raw_size / (1024**2):.1f} MB (limit: {max_size / (1024**2):.1f} MB) in {time.time() - t0:.1f}s")
+            if raw_size > max_size:
+                Logger.error(
+                    f"system.img ({raw_size} bytes) exceeds system partition ({max_size} bytes)! "
+                    "Add more debloat targets to config.json."
+                )
                 sys.exit(1)
-            time.sleep(1)
-
-        raw_size = raw_sys.stat().st_size
-        max_size = self.config["target_device"]["system_partition_size"]
-        Logger.info(f"Raw EROFS system.img: {raw_size / (1024**2):.1f} MB (limit: {max_size / (1024**2):.1f} MB) in {time.time() - t0:.1f}s")
-        if raw_size > max_size:
-            Logger.error(
-                f"system.img ({raw_size} bytes) exceeds XZ1's 5000 MB system partition ({max_size} bytes)! "
-                "Add more debloat targets to config.json."
-            )
-            sys.exit(1)
 
         if sparse and IMG2SIMG_BIN.exists():
             Logger.info("Converting system.img to Android sparse format for fastboot...")
@@ -563,22 +655,45 @@ class PortEngine:
         else:
             shutil.move(str(raw_sys), str(out_sys))
 
-        # Patch fileencryption=ice in-place inside poplar's vendor.img (exact same byte length)
+        # Patch fileencryption=ice & ,avb in-place inside vendor.img (exact same byte length)
         src_ven = self.target_part_dir / "vendor.img"
         patched_ven = WORK_DIR / "vendor_patched.img"
         shutil.copy2(src_ven, patched_ven)
 
-        old_bytes = b"noauto_da_alloc                                                       wait,check,latemount,fileencryption=ice,quota,reservedsize=128M"
-        new_bytes = b"noauto_da_alloc                                                                          wait,check,latemount,quota,reservedsize=128M"
-        assert len(old_bytes) == len(new_bytes), "In-place vendor fstab patch length mismatch!"
         ven_data = patched_ven.read_bytes()
-        hits = ven_data.count(old_bytes)
-        if hits != 1:
-            Logger.error(f"Expected 1 occurrence of fileencryption=ice line in vendor.img, found {hits}")
+        fstab_replacements = [
+            (
+                b"noauto_da_alloc,discard wait,check,fileencryption=ice,quota,reservedsize=128M",
+                b"noauto_da_alloc,discard                    wait,check,quota,reservedsize=128M",
+            ),
+            (
+                b"discard                         wait,check,fileencryption=ice,quota,reservedsize=128M",
+                b"discard                                            wait,check,quota,reservedsize=128M",
+            ),
+            (
+                b"noauto_da_alloc                                                       wait,check,latemount,fileencryption=ice,quota,reservedsize=128M",
+                b"noauto_da_alloc                                                                          wait,check,latemount,quota,reservedsize=128M",
+            ),
+        ]
+        ice_patched = 0
+        for old_b, new_b in fstab_replacements:
+            assert len(old_b) == len(new_b), "In-place vendor fstab patch length mismatch!"
+            cnt = ven_data.count(old_b)
+            if cnt > 0:
+                ven_data = ven_data.replace(old_b, new_b)
+                ice_patched += cnt
+        if ice_patched == 0 or b"fileencryption=ice" in ven_data:
+            Logger.error(f"Failed to strip all fileencryption=ice occurrences in vendor.img (patched={ice_patched}, remaining={ven_data.count(b'fileencryption=ice')})")
             sys.exit(1)
-        ven_data = ven_data.replace(old_bytes, new_bytes, 1)
-        assert b"fileencryption=ice" not in ven_data, "fileencryption=ice still present in vendor_patched.img!"
-        Logger.success("  [+] Patched vendor.img in-place (removed fileencryption=ice from /vendor/etc/fstab.qcom)")
+        Logger.success(f"  [+] Patched vendor.img in-place (removed {ice_patched} fileencryption=ice entries from /vendor/etc/fstab.qcom)")
+
+        avb_old = b"ro,barrier=1,discard                                 wait,slotselect,avb,first_stage_mount"
+        avb_new = b"ro,barrier=1,discard                                     wait,slotselect,first_stage_mount"
+        assert len(avb_old) == len(avb_new), "In-place vendor avb patch length mismatch!"
+        avb_hits = ven_data.count(avb_old)
+        if avb_hits > 0:
+            ven_data = ven_data.replace(avb_old, avb_new)
+            Logger.success(f"  [+] Patched vendor.img in-place (removed ,avb from {avb_hits} mount entries in /vendor/etc/fstab.qcom)")
 
         # Patch /vendor/etc/media_codecs*.xml in-place to allow portrait dimensions (1080x2400) on HW decoders
         swap_feature = b'<Feature name="can-swap-width-height" />'
@@ -624,6 +739,10 @@ class PortEngine:
         else:
             shutil.move(str(patched_ven), str(out_ven))
 
+        src_vbmeta = self.target_part_dir / "vbmeta.img"
+        if src_vbmeta.exists():
+            shutil.copy2(src_vbmeta, OUTPUT_DIR / "vbmeta.img")
+
         Logger.success(
             f"Prepared output/system.img ({out_sys.stat().st_size / (1024**2):.1f} MB) "
             f"and output/vendor.img ({out_ven.stat().st_size / (1024**2):.1f} MB)"
@@ -632,10 +751,10 @@ class PortEngine:
         return out_sys, out_ven
 
     # ------------------------------------------------------------------
-    # Stage 7: Patch boot.img (magiskboot: fstab.qcom erofs + permissive)
+    # Stage 7: Patch boot.img (magiskboot: fstab.qcom + permissive)
     # ------------------------------------------------------------------
     def stage_patch_boot(self):
-        Logger.header("STAGE 7: PATCH BOOT.IMG (EROFS FSTAB + PERMISSIVE SELINUX)")
+        Logger.header("STAGE 7: PATCH BOOT.IMG (FSTAB + PERMISSIVE SELINUX)")
         out_boot = OUTPUT_DIR / "boot.img"
         if self.checkpoint.is_done("stage_patch_boot") and self.force_step != "patch_boot":
             if out_boot.exists() and out_boot.stat().st_size > 0:
@@ -654,22 +773,27 @@ class PortEngine:
 
             subprocess.run([str(MAGISKBOOT_BIN), "unpack", "-h", str(work_boot)], cwd=str(tmp), check=True)
 
-            # 1. Patch system/etc/fstab.qcom inside ramdisk.cpio
+            # 1. Patch fstab.qcom inside ramdisk.cpio (first_stage_ramdisk/fstab.qcom or system/etc/fstab.qcom)
             ramdisk_cpio = tmp / "ramdisk.cpio"
             if ramdisk_cpio.exists():
-                fstab_rel = "system/etc/fstab.qcom"
+                fs_type = self.config["target_device"].get("system_fs_type", "ext4").lower()
                 fstab_local = tmp / "fstab.qcom"
-                res = subprocess.run(
-                    [str(MAGISKBOOT_BIN), "cpio", str(ramdisk_cpio), f"extract {fstab_rel} {fstab_local}"],
-                    cwd=str(tmp),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                if res.returncode == 0 and fstab_local.exists():
+                fstab_rel = None
+                for cand in ("first_stage_ramdisk/fstab.qcom", "system/etc/fstab.qcom"):
+                    res = subprocess.run(
+                        [str(MAGISKBOOT_BIN), "cpio", str(ramdisk_cpio), f"extract {cand} {fstab_local}"],
+                        cwd=str(tmp),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    if res.returncode == 0 and fstab_local.exists():
+                        fstab_rel = cand
+                        break
+                if fstab_rel:
                     txt = fstab_local.read_text(encoding="utf-8", errors="ignore")
-                    erofs_line = "/dev/block/by-name/system                                    /system                   erofs   ro                                                                                                   wait,first_stage_mount"
-                    if "erofs" not in txt:
+                    if fs_type == "erofs" and "erofs" not in txt:
+                        erofs_line = "/dev/block/by-name/system                                    /system                   erofs   ro                                                                                                   wait,first_stage_mount"
                         new_lines = []
                         inserted = False
                         for ln in txt.splitlines():
@@ -679,6 +803,7 @@ class PortEngine:
                             new_lines.append(ln)
                         txt = "\n".join(new_lines) + "\n"
                     txt = re.sub(r",?fileencryption=[^, \t\r\n]+", "", txt)
+                    txt = re.sub(r",?avb(?:=[^, \t\r\n]+)?", "", txt)
                     txt = re.sub(r",,+", ",", txt)
                     txt = re.sub(r",([ \t])", r"\1", txt)
                     fstab_local.write_text(txt, encoding="utf-8")
@@ -687,9 +812,9 @@ class PortEngine:
                         cwd=str(tmp),
                         check=True,
                     )
-                    Logger.success("  [+] Patched system/etc/fstab.qcom in ramdisk.cpio (EROFS /system + no fileencryption=ice)")
+                    Logger.success(f"  [+] Patched {fstab_rel} in ramdisk.cpio (no avb / fileencryption=ice)")
                 else:
-                    Logger.warn("  [!] system/etc/fstab.qcom not found in ramdisk.cpio")
+                    Logger.warn("  [!] fstab.qcom not found in ramdisk.cpio")
 
             # 2. Patch cmdline in header to append androidboot.selinux=permissive
             hdr_file = tmp / "header"
@@ -724,8 +849,8 @@ class PortEngine:
         return f"coloros-{codename}-{btype}-{ver}-{bdate}"
 
     def compile_update_binary(self, output_path: Path = None):
-        """Compile native freestanding AArch64 update-binary from modules/poplar_compat/src/updater.c."""
-        updater_src = BASE_DIR / "modules/poplar_compat/src/updater.c"
+        """Compile native freestanding AArch64 update-binary from modules/xz2c_compat/src/updater.c."""
+        updater_src = BASE_DIR / "modules/xz2c_compat/src/updater.c"
         if not updater_src.exists():
             Logger.warn(f"Source file {updater_src} not found.")
             return None
@@ -848,7 +973,7 @@ class PortEngine:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ColorOS 17 -> Sony Xperia XZ1 (poplar) Porting Engine")
+    parser = argparse.ArgumentParser(description="ColorOS 17 -> Sony Xperia XZ2 Compact (xz2c) Porting Engine")
     parser.add_argument("--clean", action="store_true", help="Wipe work/ and output/ and restart")
     parser.add_argument(
         "--step",
