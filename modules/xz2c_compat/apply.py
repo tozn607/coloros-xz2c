@@ -1186,7 +1186,8 @@ def _convert_single_erofs_apex(
     is_erofs = len(pay_hdr) >= 1028 and struct.unpack_from("<I", pay_hdr, 1024)[0] == 0xE0F5E1E2
     is_runtime = apex_path.name == "com.android.runtime.apex"
     is_uprobestats = apex_path.name == "com.android.uprobestats.apex"
-    if not is_erofs and not is_runtime and not is_uprobestats:
+    is_tethering = apex_path.name == "com.android.tethering.apex"
+    if not is_erofs and not is_runtime and not is_uprobestats and not is_tethering:
         return "skip"
 
     with tempfile.TemporaryDirectory(prefix=f"apex_{apex_path.stem}_") as td:
@@ -1242,6 +1243,8 @@ def _convert_single_erofs_apex(
                     or p_rel.startswith("etc/bpf/")
                 ):
                     continue
+                if is_tethering and p_rel == "bin/for-system/clatd":
+                    parts[3] = "6755"
                 if p_rel and p_rel not in seen_fs:
                     seen_fs.add(p_rel)
                     fs_lines.append(f"{p_rel} {' '.join(parts[1:])}\n")
