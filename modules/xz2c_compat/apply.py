@@ -1217,7 +1217,7 @@ def _convert_single_erofs_apex(
         subprocess.run(
             [
                 sys.executable, str(avbtool_bin), "add_hashtree_footer",
-                "--do_not_generate_fec", "--hashtable_algorithm", "sha256",
+                "--do_not_generate_fec", "--hash_algorithm", "sha256",
                 "--key", str(avb_key), "--algorithm", "SHA256_RSA4096",
                 "--image", str(ext4_pay),
             ],
