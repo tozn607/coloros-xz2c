@@ -101,7 +101,6 @@
       "app/SecurePay*",
       "app/KeKePay*",
       "app/CloudService*",
-      "app/DigitalWellBeing*",
       "app/SmartSideBar*",
       "app/ChildrenSpace*",
       "app/HealthCheck*",
