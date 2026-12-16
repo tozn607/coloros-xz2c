@@ -984,6 +984,10 @@ done
     )
     boot_sh.chmod(0o755)
 
+    empty_dir = sys_inner / "etc" / "xz2c_empty"
+    empty_dir.mkdir(parents=True, exist_ok=True)
+    empty_dir.chmod(0o755)
+
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
     rc_path = init_dir / "neva_xz2c_compat.rc"
@@ -991,6 +995,9 @@ done
 on post-fs
     setprop vendor.audio.hw.aac.encoder false
     setprop qcom.hw.aac.encoder false
+    # Mask LineageOS vendor phone-UID APKs whose platform cert collides with ColorOS TeleService/TelephonyProvider
+    mount none /system/etc/xz2c_empty /vendor/app/CneApp bind
+    mount none /system/etc/xz2c_empty /vendor/app/IWlanService bind
 
 on boot
     setprop vendor.audio.hw.aac.encoder false
