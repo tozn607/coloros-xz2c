@@ -1903,11 +1903,18 @@ def apply(context):
     _drop_lines_containing(sysext_cil, ["genfscon"])
     _drop_lines_containing(sysext_debug_cil, ["genfscon"])
 
-    # Resolve split SELinux CIL type vs typeattribute conflicts against poplar's vendor_sepolicy.cil
-    secilc = bin_dir / "secilc"
     plat_cil = sys_inner / "etc" / "selinux" / "plat_sepolicy.cil"
     plat_debug_cil = sys_inner / "system_ext" / "etc" / "selinux" / "plat_sepolicy_debug.cil"
     prod_cil = sys_inner / "product" / "etc" / "selinux" / "product_sepolicy.cil"
+
+    # Strip Linux 6.13+ nlmsg extended permissions and unsupported policycaps for Linux 4.9 (policyvers=30)
+    cil_unsupported = ["(nlmsg ", "(policycap netlink_xperm)", "(policycap functionfs_seclabel)"]
+    for sc in (plat_cil, plat_debug_cil, sysext_cil, sysext_debug_cil, prod_cil):
+        _drop_lines_containing(sc, cil_unsupported)
+    logger.info("  [+] Stripped Linux 6.13+ nlmsg xperms & unsupported policycaps from CIL files")
+
+    # Resolve split SELinux CIL type vs typeattribute conflicts against xz2c's vendor_sepolicy.cil
+    secilc = bin_dir / "secilc"
     vendor_cil = target_vendor / "etc" / "selinux" / "vendor_sepolicy.cil"
     plat_pub_cil = target_vendor / "etc" / "selinux" / "plat_pub_versioned.cil"
     vers_file = target_vendor / "etc" / "selinux" / "plat_sepolicy_vers.txt"
