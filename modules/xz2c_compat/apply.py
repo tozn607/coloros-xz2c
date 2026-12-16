@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Sony Xperia XZ1 (poplar / msm8998) Compatibility Module (order=30)
-1. ARMv8.0-A ISA audit & base substitution from poplar LineageOS 24.0
-2. 32-bit Bionic runtime preservation for XZ1's 32-bit vendor HALs
+Sony Xperia XZ2 Compact (xz2c / sdm845) Compatibility Module (order=30)
+1. ARMv8.2-A ISA audit & base substitution from xz2c LineageOS 22.2
+2. 32-bit Bionic runtime preservation for xz2c's 32-bit vendor HALs
 3. OPLUS binder monitor / audio / root symlink alignment
 4. SELinux context & CIL alignment + diagnostic secilc check
-5. Persistent early-init boot logger (/cache/neva/boot.log)
+5. Persistent early-init boot logger (/data/neva/boot.log)
 """
 
 import hashlib
@@ -499,7 +499,7 @@ def _strip_xml_features(xml_path: Path, needles: list[str]) -> bool:
 
 
 def _strip_oplus_features(sar_root: Path, logger):
-    """Remove donor hardware/display features incompatible with XZ1 (poplar)."""
+    """Remove donor hardware/display features incompatible with XZ2 Compact (xz2c)."""
     rules = [
         (
             sar_root / "my_product" / "etc" / "permissions" / "oplus.product.display_features.xml",
@@ -598,7 +598,6 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "vibrator_qcom_lmvibrator",
                 "oplus.power.onwirelesscharger.support",
                 "oppo.hardware.fingerprint.optical.support",
-                "oppo.back.touch.fingerprint.sensor",
                 "oppo.common.support.curved.display",
                 "oppo.ovs.smartmic.support",
                 "oppo.breeno.three.words.support",
@@ -671,14 +670,14 @@ def _strip_oplus_features(sar_root: Path, logger):
                 logger.info(f"  [+] Stripped incompatible OPLUS features from {xml_path.relative_to(sar_root)}")
 
 
-def _patch_fstab_text(txt: str) -> str:
-    erofs_line = (
-        "/dev/block/by-name/system                                    "
-        "/system                   erofs   ro"
-        "                                                                                                   "
-        "wait,first_stage_mount"
-    )
-    if "erofs" not in txt:
+def _patch_fstab_text(txt: str, fs_type: str = "ext4") -> str:
+    if fs_type == "erofs" and "erofs" not in txt:
+        erofs_line = (
+            "/dev/block/by-name/system                                    "
+            "/system                   erofs   ro"
+            "                                                                                                   "
+            "wait,first_stage_mount"
+        )
         new_lines = []
         inserted = False
         for ln in txt.splitlines():
@@ -688,6 +687,7 @@ def _patch_fstab_text(txt: str) -> str:
             new_lines.append(ln)
         txt = "\n".join(new_lines) + "\n"
     txt = re.sub(r",?fileencryption=[^, \t\r\n]+", "", txt)
+    txt = re.sub(r",?avb(?:=[^, \t\r\n]+)?", "", txt)
     txt = re.sub(r",,+", ",", txt)
     txt = re.sub(r",([ \t])", r"\1", txt)
     return txt
@@ -739,17 +739,17 @@ def _mark_service_updatable(rc_path: Path, service_names: set[str], logger):
             logger.info(f"  [+] Marked {', '.join(added)} as updatable in {rc_path.name}")
 
 
-def _install_boot_logger(sys_inner: Path, target_vendor: Path, logger):
+def _install_boot_logger(sys_inner: Path, target_vendor: Path, logger, fs_type: str = "ext4"):
     vendor_fstab = target_vendor / "etc" / "fstab.qcom"
     if vendor_fstab.exists():
         sys_fstab = sys_inner / "etc" / "fstab.qcom"
-        sys_fstab.write_text(_patch_fstab_text(vendor_fstab.read_text(encoding="utf-8", errors="ignore")), encoding="utf-8")
-        logger.info("  [+] Installed /system/etc/fstab.qcom (EROFS + no fileencryption=ice)")
+        sys_fstab.write_text(_patch_fstab_text(vendor_fstab.read_text(encoding="utf-8", errors="ignore"), fs_type=fs_type), encoding="utf-8")
+        logger.info("  [+] Installed /system/etc/fstab.qcom (no avb / fileencryption=ice)")
 
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
     rc_path = init_dir / "neva_bootlog.rc"
-    rc_content = """# ColorOS-XZ1 persistent boot diagnostic logger
+    rc_content = """# ColorOS-XZ2C persistent boot diagnostic logger
 on post-fs-data
     mkdir /data/neva 0775 shell log
     start neva_bootlog
@@ -768,11 +768,11 @@ service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/l
     logger.info("  [+] Installed /system/etc/init/neva_bootlog.rc -> /data/neva/boot.log")
 
 
-def _install_poplar_boot_compat(sys_inner: Path, logger):
+def _install_xz2c_boot_compat(sys_inner: Path, logger):
     """Install post-boot compatibility script and init rc (density guard, global GMS, Quick Share)."""
     bin_dir = sys_inner / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    boot_sh = bin_dir / "neva_poplar_boot.sh"
+    boot_sh = bin_dir / "neva_xz2c_boot.sh"
     boot_sh.write_text(
         """#!/system/bin/sh
 dens="$(/system/bin/settings get secure display_density_forced 2>/dev/null || echo "")"
@@ -819,8 +819,8 @@ done
 
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
-    rc_path = init_dir / "neva_poplar_compat.rc"
-    rc_content = """# ColorOS-XZ1 post-boot compatibility helper
+    rc_path = init_dir / "neva_xz2c_compat.rc"
+    rc_content = """# ColorOS-XZ2C post-boot compatibility helper
 on post-fs
     setprop vendor.audio.hw.aac.encoder false
     setprop qcom.hw.aac.encoder false
@@ -830,9 +830,9 @@ on boot
     setprop qcom.hw.aac.encoder false
 
 on property:sys.boot_completed=1
-    start neva_poplar_compat
+    start neva_xz2c_compat
 
-service neva_poplar_compat /system/bin/sh /system/bin/neva_poplar_boot.sh
+service neva_xz2c_compat /system/bin/sh /system/bin/neva_xz2c_boot.sh
     user root
     group root
     seclabel u:r:shell:s0
@@ -840,7 +840,7 @@ service neva_poplar_compat /system/bin/sh /system/bin/neva_poplar_boot.sh
     oneshot
 """
     rc_path.write_text(rc_content, encoding="utf-8")
-    logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc + /system/bin/neva_poplar_boot.sh")
+    logger.info("  [+] Installed /system/etc/init/neva_xz2c_compat.rc + /system/bin/neva_xz2c_boot.sh")
 
 
 def _dt_needed_elf64(so_path: Path) -> list[str]:
@@ -882,11 +882,22 @@ def _patch_sony_surface_alloc(so_path: Path, logger):
     logger.info(f"  [+] Patched Surface allocation size (0x488 -> 0x590) in {so_path.name}")
 
 
-def _port_sony_camera(sys_inner: Path, target_sys_inner: Path, logger):
-    """Port Sony Camera (SemcCameraUI), CameraPanorama, permission APKs, Sony JARs, XMLs, and 64-bit libs from poplar base."""
+def _port_camera(sys_inner: Path, target_sys_inner: Path, logger):
+    """Port Sony Camera (SemcCameraUI) if available, otherwise LineageOS Aperture camera from target base."""
     semc_dir = target_sys_inner / "priv-app" / "SemcCameraUI-xxhdpi-release"
     if not semc_dir.exists():
-        logger.warn("  [!] SemcCameraUI-xxhdpi-release not found in target base; skipping Sony Camera port.")
+        ported_aperture = 0
+        for rel in ("product/app/Aperture", "product/app/ApertureLensLauncher"):
+            src = target_sys_inner / rel
+            if src.exists():
+                dst = sys_inner / rel
+                shutil.rmtree(dst, ignore_errors=True)
+                shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns("oat"))
+                ported_aperture += 1
+        if ported_aperture:
+            logger.info(f"  [+] Ported LineageOS Aperture camera ({ported_aperture} app(s)) from target base")
+        else:
+            logger.warn("  [!] Neither SemcCameraUI nor Aperture found in target base; skipping camera port.")
         return
 
     app_dirs = [
@@ -976,7 +987,7 @@ def _port_sony_camera(sys_inner: Path, target_sys_inner: Path, logger):
 
 
 def _fix_nfc_compat(sys_inner: Path, target_sys_inner: Path, logger):
-    """Remove OPLUS NxpGenExtn (causes Sony CXD224x hardware panic) and port poplar's libnfc-nci.conf."""
+    """Remove OPLUS NxpGenExtn (causes Sony CXD224x hardware panic) and port target libnfc-nci.conf."""
     removed = 0
     for rel in ("lib64/libnfc_vendor_extn.so", "lib/libnfc_vendor_extn.so"):
         so = sys_inner / rel
@@ -986,14 +997,17 @@ def _fix_nfc_compat(sys_inner: Path, target_sys_inner: Path, logger):
     if removed:
         logger.info(f"  [-] Removed {removed} incompatible libnfc_vendor_extn.so (NxpGenExtn)")
 
-    src_conf = target_sys_inner / "product" / "etc" / "libnfc-nci.conf"
-    if src_conf.exists():
+    src_conf = next(
+        (c for c in (target_sys_inner / "product" / "etc" / "libnfc-nci.conf", target_sys_inner / "etc" / "libnfc-nci.conf") if c.exists()),
+        None,
+    )
+    if src_conf:
         for dst_rel in ("product/etc/libnfc-nci.conf", "etc/libnfc-nci.conf"):
             dst = sys_inner / dst_rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_conf, dst)
             dst.chmod(0o644)
-        logger.info("  [+] Ported poplar stock libnfc-nci.conf")
+        logger.info(f"  [+] Ported target stock {src_conf.relative_to(target_sys_inner)}")
 
 
 def _install_stock_audio(sar_root: Path, sys_inner: Path, logger):
@@ -1046,8 +1060,8 @@ def _find_build_tool(name: str):
     return None
 
 
-def _install_poplar_display_overlay(sys_inner: Path, base_dir: Path, logger):
-    """Build and install static RRO PoplarDisplayOverlay.apk for rounded UI corners without any cutout."""
+def _install_xz2c_display_overlay(sys_inner: Path, base_dir: Path, logger):
+    """Build and install static RRO Xz2cDisplayOverlay.apk for rounded UI corners without any cutout."""
     aapt2 = _find_build_tool("aapt2")
     apksigner = _find_build_tool("apksigner")
     zipalign = _find_build_tool("zipalign")
@@ -1055,17 +1069,17 @@ def _install_poplar_display_overlay(sys_inner: Path, base_dir: Path, logger):
     key_pk8 = base_dir / "security" / "aosp_platform.pk8"
     cert_pem = base_dir / "security" / "aosp_platform.x509.pem"
     if not (aapt2 and apksigner and fw_res.exists() and key_pk8.exists() and cert_pem.exists()):
-        logger.warn("  [!] Missing build-tools/framework-res/keys for PoplarDisplayOverlay; skipping.")
+        logger.warn("  [!] Missing build-tools/framework-res/keys for Xz2cDisplayOverlay; skipping.")
         return
 
-    with tempfile.TemporaryDirectory(prefix="poplar_rro_") as td:
+    with tempfile.TemporaryDirectory(prefix="xz2c_rro_") as td:
         td_p = Path(td)
         res_dir = td_p / "res" / "values"
         res_dir.mkdir(parents=True, exist_ok=True)
         (td_p / "AndroidManifest.xml").write_text(
             '<?xml version="1.0" encoding="utf-8"?>\n'
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
-            '    package="com.neva.poplar.display.overlay">\n'
+            '    package="com.neva.xz2c.display.overlay">\n'
             '    <application android:hasCode="false" />\n'
             '    <overlay android:targetPackage="android" android:isStatic="true" android:priority="100" />\n'
             '</manifest>\n',
@@ -1109,15 +1123,15 @@ def _install_poplar_display_overlay(sys_inner: Path, base_dir: Path, logger):
             ],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
-        dst_apk = sys_inner / "product" / "overlay" / "PoplarDisplayOverlay.apk"
+        dst_apk = sys_inner / "product" / "overlay" / "Xz2cDisplayOverlay.apk"
         dst_apk.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(aligned_apk, dst_apk)
         dst_apk.chmod(0o644)
-        logger.info("  [+] Built & installed /system/product/overlay/PoplarDisplayOverlay.apk (16dp rounded UI corners)")
+        logger.info("  [+] Built & installed /system/product/overlay/Xz2cDisplayOverlay.apk (16dp rounded UI corners)")
 
 
-def _install_poplar_systemui_overlay(sys_inner: Path, base_dir: Path, logger):
-    """Build and install static RRO PoplarSystemUIOverlay.apk to trim right-side status bar padding."""
+def _install_xz2c_systemui_overlay(sys_inner: Path, base_dir: Path, logger):
+    """Build and install static RRO Xz2cSystemUIOverlay.apk to trim right-side status bar padding."""
     aapt2 = _find_build_tool("aapt2")
     apksigner = _find_build_tool("apksigner")
     zipalign = _find_build_tool("zipalign")
@@ -1126,17 +1140,17 @@ def _install_poplar_systemui_overlay(sys_inner: Path, base_dir: Path, logger):
     key_pk8 = base_dir / "security" / "aosp_platform.pk8"
     cert_pem = base_dir / "security" / "aosp_platform.x509.pem"
     if not (aapt2 and apksigner and fw_res.exists() and sysui_apk.exists() and key_pk8.exists() and cert_pem.exists()):
-        logger.warn("  [!] Missing build-tools/SystemUI.apk/keys for PoplarSystemUIOverlay; skipping.")
+        logger.warn("  [!] Missing build-tools/SystemUI.apk/keys for Xz2cSystemUIOverlay; skipping.")
         return
 
-    with tempfile.TemporaryDirectory(prefix="poplar_sysui_rro_") as td:
+    with tempfile.TemporaryDirectory(prefix="xz2c_sysui_rro_") as td:
         td_p = Path(td)
         res_dir = td_p / "res" / "values"
         res_dir.mkdir(parents=True, exist_ok=True)
         (td_p / "AndroidManifest.xml").write_text(
             '<?xml version="1.0" encoding="utf-8"?>\n'
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
-            '    package="com.neva.poplar.systemui.overlay">\n'
+            '    package="com.neva.xz2c.systemui.overlay">\n'
             '    <application android:hasCode="false" />\n'
             '    <overlay android:targetPackage="com.android.systemui" android:isStatic="true" android:priority="100" />\n'
             '</manifest>\n',
@@ -1179,11 +1193,11 @@ def _install_poplar_systemui_overlay(sys_inner: Path, base_dir: Path, logger):
             ],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
-        dst_apk = sys_inner / "product" / "overlay" / "PoplarSystemUIOverlay.apk"
+        dst_apk = sys_inner / "product" / "overlay" / "Xz2cSystemUIOverlay.apk"
         dst_apk.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(aligned_apk, dst_apk)
         dst_apk.chmod(0o644)
-        logger.info("  [+] Built & installed /system/product/overlay/PoplarSystemUIOverlay.apk (8dp right status bar padding)")
+        logger.info("  [+] Built & installed /system/product/overlay/Xz2cSystemUIOverlay.apk (8dp right status bar padding)")
 
 
 def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir: Path, logger):
@@ -1273,16 +1287,19 @@ def apply(context):
     bin_dir = Path(context["bin_dir"])
     logger = context["logger"]
 
+    config = context.get("config", {})
+    fs_type = config.get("target_device", {}).get("system_fs_type", "ext4").lower()
+
     sar_root = _resolve_sar_root(fs_dir)
     sys_inner = sar_root / "system"
     target_sys_inner = _resolve_target_sys_inner(target_fs_dir)
     target_vendor = target_fs_dir / "vendor"
 
-    logger.info("Applying Sony Xperia XZ1 (poplar / msm8998) compatibility layer...")
+    logger.info("Applying Sony Xperia XZ2 Compact (xz2c / sdm845) compatibility layer...")
 
-    # 1. ARMv8.0-A ISA audit & base substitution
+    # 1. ARMv8.2-A ISA audit & base substitution
     if target_sys_inner.exists():
-        logger.info("  [*] Auditing core ELFs for ARMv8.0-A (msm8998) ISA compatibility...")
+        logger.info("  [*] Auditing core ELFs for ARMv8.2-A (sdm845) ISA compatibility...")
         sub, unres = audit_and_substitute(sys_inner, target_sys_inner, CORE_ELF_PATHS, logger)
         logger.info(f"  [*] ISA audit complete: {len(sub)} substituted, {len(unres)} unresolved")
     else:
@@ -1290,16 +1307,16 @@ def apply(context):
 
     # 2. 32-bit Vendor HAL Bridge (if ColorOS is 64-bit-only)
     is_64bit_only_donor = not (sys_inner / "bin" / "app_process32").exists()
-    has_poplar_32bit = (
+    has_target_32bit = (
         (target_sys_inner / "lib" / "bootstrap" / "libc.so").exists()
         or (target_sys_inner / "lib" / "libc.so").is_symlink()
     )
-    if is_64bit_only_donor and has_poplar_32bit:
-        logger.info("  [*] Donor is 64-bit-only; preserving poplar 32-bit Bionic runtime for vendor HALs...")
-        poplar_runtime_apex = target_sys_inner / "apex" / "com.android.runtime.apex"
-        if poplar_runtime_apex.exists():
-            shutil.copy2(poplar_runtime_apex, sys_inner / "apex" / "com.android.runtime.apex")
-            logger.info("  [+] Ported poplar dual-arch (64+32-bit) com.android.runtime.apex")
+    if is_64bit_only_donor and has_target_32bit:
+        logger.info("  [*] Donor is 64-bit-only; preserving xz2c 32-bit Bionic runtime for vendor HALs...")
+        target_runtime_apex = target_sys_inner / "apex" / "com.android.runtime.apex"
+        if target_runtime_apex.exists():
+            shutil.copy2(target_runtime_apex, sys_inner / "apex" / "com.android.runtime.apex")
+            logger.info("  [+] Ported xz2c dual-arch (64+32-bit) com.android.runtime.apex")
 
         (sys_inner / "lib").mkdir(parents=True, exist_ok=True)
         (sys_inner / "lib" / "bootstrap").mkdir(parents=True, exist_ok=True)
@@ -1321,44 +1338,49 @@ def apply(context):
                 sys_inner / "system_ext" / "lib",
                 overwrite=False,
             )
-        logger.info(f"  [+] Preserved {copied_32} 32-bit runtime libraries from poplar base")
+        logger.info(f"  [+] Preserved {copied_32} 32-bit runtime libraries from xz2c base")
 
-    # 3. Root mountpoints (/cache, /persist) & symlinks (/bt_firmware, /firmware) & OPLUS fixes
-    for dir_name in ("persist", "bt_firmware", "firmware", "cache"):
+    # 3. Root mountpoints (/persist, /cache -> /data/cache) & symlinks (/bt_firmware, /firmware)
+    for dir_name in ("persist", "bt_firmware", "firmware"):
         p = sar_root / dir_name
         if p.is_symlink():
             p.unlink()
         elif p.is_dir() and dir_name in ("bt_firmware", "firmware"):
             shutil.rmtree(p, ignore_errors=True)
-    for mnt_dir in ("cache", "persist"):
-        (sar_root / mnt_dir).mkdir(parents=True, exist_ok=True)
-    for link_name, target in (("bt_firmware", "/vendor/bt_firmware"), ("firmware", "/vendor/firmware")):
+    (sar_root / "persist").mkdir(parents=True, exist_ok=True)
+    cache_p = sar_root / "cache"
+    if not cache_p.exists() and not cache_p.is_symlink():
+        os.symlink("/data/cache", cache_p)
+    for link_name, target in (("bt_firmware", "/vendor/bt_firmware"), ("firmware", "/vendor/firmware_mnt")):
         lp = sar_root / link_name
         if not lp.exists() and not lp.is_symlink():
             os.symlink(target, lp)
 
-    # 3b. Port poplar's 4.19-compatible uprobestats APEX, netbpfload + mainline BPF, bpfloader, & /system/etc/bpf
-    # Keep ColorOS's com.google.android.tethering_compressed.apex so service-connectivity.jar matches framework.jar.
+    # 3b. Port xz2c's 4.9-compatible uprobestats APEX (or strip incompatible donor uprobestats),
+    # netbpfload + BPF objects, bpfloader, & /system/etc/bpf.
     apex_dir = sys_inner / "apex"
-    poplar_uprobestats = target_sys_inner / "apex" / "com.android.uprobestats.capex"
-    if poplar_uprobestats.exists():
-        for old_ap in apex_dir.glob("com.*uprobestats*"):
-            old_ap.unlink(missing_ok=True)
-        with zipfile.ZipFile(poplar_uprobestats, "r") as z:
+    target_uprobestats = target_sys_inner / "apex" / "com.android.uprobestats.capex"
+    for old_ap in apex_dir.glob("com.*uprobestats*"):
+        old_ap.unlink(missing_ok=True)
+    if target_uprobestats.exists():
+        with zipfile.ZipFile(target_uprobestats, "r") as z:
             if "original_apex" in z.namelist():
                 dst_ap = apex_dir / "com.android.uprobestats.apex"
                 dst_ap.write_bytes(z.read("original_apex"))
                 dst_ap.chmod(0o644)
-                logger.info("  [+] Ported poplar 4.19-compatible com.android.uprobestats.apex (uncompressed)")
+                logger.info("  [+] Ported xz2c 4.9-compatible com.android.uprobestats.apex (uncompressed)")
             else:
-                shutil.copy2(poplar_uprobestats, apex_dir / "com.android.uprobestats.capex")
-                logger.info("  [+] Ported poplar 4.19-compatible com.android.uprobestats.capex")
+                shutil.copy2(target_uprobestats, apex_dir / "com.android.uprobestats.capex")
+                logger.info("  [+] Ported xz2c 4.9-compatible com.android.uprobestats.capex")
+    else:
+        logger.info("  [-] Removed incompatible donor uprobestats APEX (not present on 4.9 base)")
 
-    poplar_tethering = target_sys_inner / "apex" / "com.android.tethering.capex"
-    if poplar_tethering.exists():
-        with tempfile.TemporaryDirectory(prefix="poplar_teth_") as td:
+    target_tethering = target_sys_inner / "apex" / "com.android.tethering.capex"
+    if target_tethering.exists():
+        has_mainline_bpf = False
+        with tempfile.TemporaryDirectory(prefix="xz2c_teth_") as td:
             td_p = Path(td)
-            with zipfile.ZipFile(poplar_tethering) as z:
+            with zipfile.ZipFile(target_tethering) as z:
                 if "original_apex" in z.namelist():
                     orig = td_p / "orig.apex"
                     orig.write_bytes(z.read("original_apex"))
@@ -1376,44 +1398,54 @@ def apply(context):
                 dst_nbpf = sys_inner / "bin" / "netbpfload"
                 shutil.copy2(src_nbpf, dst_nbpf)
                 dst_nbpf.chmod(0o755)
-                logger.info("  [+] Ported poplar 4.19-compatible /system/bin/netbpfload")
+                logger.info("  [+] Ported xz2c 4.9-compatible /system/bin/netbpfload")
 
             src_bpf_mainline = unpacked / "etc" / "bpf" / "mainline"
+            src_bpf_dir = unpacked / "etc" / "bpf"
             if src_bpf_mainline.exists():
+                has_mainline_bpf = True
                 dst_bpf_teth = sys_inner / "etc" / "bpf_tethering"
                 shutil.rmtree(dst_bpf_teth, ignore_errors=True)
                 copy_tree_merge(src_bpf_mainline, dst_bpf_teth, overwrite=True)
                 for obj in dst_bpf_teth.glob("*.o"):
                     obj.chmod(0o644)
-                logger.info("  [+] Ported poplar 4.19-compatible /system/etc/bpf_tethering/*.o")
+                logger.info("  [+] Ported xz2c 4.9-compatible /system/etc/bpf_tethering/*.o (mainline)")
+            elif src_bpf_dir.exists():
+                dst_bpf_teth = sys_inner / "etc" / "bpf_tethering"
+                shutil.rmtree(dst_bpf_teth, ignore_errors=True)
+                copy_tree_merge(src_bpf_dir, dst_bpf_teth, overwrite=True)
+                for obj in dst_bpf_teth.rglob("*.o"):
+                    obj.chmod(0o644)
+                logger.info("  [+] Ported xz2c 4.9-compatible /system/etc/bpf_tethering/ (full etc/bpf)")
 
             src_netd_upd = unpacked / "lib64" / "libnetd_updatable.so"
             if src_netd_upd.exists():
-                dst_netd_dir = sys_inner / "lib64" / "poplar_tethering"
+                dst_netd_dir = sys_inner / "lib64" / "xz2c_tethering"
                 dst_netd_dir.mkdir(parents=True, exist_ok=True)
                 dst_netd_upd = dst_netd_dir / "libnetd_updatable.so"
                 shutil.copy2(src_netd_upd, dst_netd_upd)
                 dst_netd_upd.chmod(0o644)
-                logger.info("  [+] Ported poplar 4.19-compatible /system/lib64/poplar_tethering/libnetd_updatable.so")
+                logger.info("  [+] Ported xz2c 4.9-compatible /system/lib64/xz2c_tethering/libnetd_updatable.so")
 
         nbpf_rc = sys_inner / "etc" / "init" / "netbpfload.rc"
         if nbpf_rc.exists():
             rc_txt = nbpf_rc.read_text(encoding="utf-8", errors="ignore")
-            if "netbpfload_poplar" not in rc_txt:
+            if "netbpfload_xz2c" not in rc_txt:
                 if "    exec_start bpfloader" not in rc_txt:
                     logger.error("  [-] Expected '    exec_start bpfloader' in netbpfload.rc")
                     return False
+                bpf_mount_target = "/apex/com.android.tethering/etc/bpf/mainline" if has_mainline_bpf else "/apex/com.android.tethering/etc/bpf"
                 rc_txt = rc_txt.replace(
                     "    exec_start bpfloader",
-                    "    mount none /system/etc/bpf_tethering /apex/com.android.tethering/etc/bpf/mainline bind\n"
-                    "    mount none /system/lib64/poplar_tethering/libnetd_updatable.so /apex/com.android.tethering/lib64/libnetd_updatable.so bind\n"
-                    "    exec_start netbpfload_poplar",
+                    f"    mount none /system/etc/bpf_tethering {bpf_mount_target} bind\n"
+                    "    mount none /system/lib64/xz2c_tethering/libnetd_updatable.so /apex/com.android.tethering/lib64/libnetd_updatable.so bind\n"
+                    "    exec_start netbpfload_xz2c",
                     1,
                 )
                 if not rc_txt.endswith("\n"):
                     rc_txt += "\n"
                 rc_txt += (
-                    "\nservice netbpfload_poplar /system/bin/netbpfload\n"
+                    "\nservice netbpfload_xz2c /system/bin/netbpfload\n"
                     "    disabled\n"
                     "    capabilities CHOWN SYS_ADMIN NET_ADMIN SYSLOG\n"
                     "    group root graphics network_stack net_admin net_bw_acct net_bw_stats net_raw system\n"
@@ -1426,20 +1458,20 @@ def apply(context):
                     "    reboot_on_failure reboot,bpfloader-failed\n"
                 )
                 nbpf_rc.write_text(rc_txt, encoding="utf-8")
-                logger.info("  [+] Patched /system/etc/init/netbpfload.rc to bind-mount /system/etc/bpf_tethering and run netbpfload_poplar")
+                logger.info(f"  [+] Patched /system/etc/init/netbpfload.rc to bind-mount /system/etc/bpf_tethering -> {bpf_mount_target} and run netbpfload_xz2c")
 
-    poplar_bpfloader = target_sys_inner / "bin" / "bpfloader"
-    if poplar_bpfloader.exists():
-        shutil.copy2(poplar_bpfloader, sys_inner / "bin" / "bpfloader")
+    target_bpfloader = target_sys_inner / "bin" / "bpfloader"
+    if target_bpfloader.exists():
+        shutil.copy2(target_bpfloader, sys_inner / "bin" / "bpfloader")
         (sys_inner / "bin" / "bpfloader").chmod(0o755)
-        logger.info("  [+] Ported poplar 4.19-compatible /system/bin/bpfloader")
+        logger.info("  [+] Ported xz2c 4.9-compatible /system/bin/bpfloader")
 
-    poplar_bpf = target_sys_inner / "etc" / "bpf"
-    if poplar_bpf.exists():
+    target_bpf = target_sys_inner / "etc" / "bpf"
+    if target_bpf.exists():
         dst_bpf = sys_inner / "etc" / "bpf"
         shutil.rmtree(dst_bpf, ignore_errors=True)
-        copy_tree_merge(poplar_bpf, dst_bpf, overwrite=True)
-        logger.info("  [+] Ported poplar 4.19-compatible /system/etc/bpf (removed ColorOS 6.x BPF programs)")
+        copy_tree_merge(target_bpf, dst_bpf, overwrite=True)
+        logger.info("  [+] Ported xz2c 4.9-compatible /system/etc/bpf (removed ColorOS 6.x BPF programs)")
 
     # 3c. Avoid duplicating APEX-provided libs in /system/lib64 (duplicate libstatssocket.so
     # breaks Zygote's AStatsSocket_close() and leaves an unbound AF_UNIX fd open at fork).
@@ -1525,7 +1557,7 @@ def apply(context):
     vendor_cil = target_vendor / "etc" / "selinux" / "vendor_sepolicy.cil"
     plat_pub_cil = target_vendor / "etc" / "selinux" / "plat_pub_versioned.cil"
     vers_file = target_vendor / "etc" / "selinux" / "plat_sepolicy_vers.txt"
-    vers = vers_file.read_text(encoding="utf-8", errors="ignore").strip() if vers_file.exists() else "202604"
+    vers = vers_file.read_text(encoding="utf-8", errors="ignore").strip() if vers_file.exists() else "202404"
 
     sys_map = sys_inner / "etc" / "selinux" / "mapping" / f"{vers}.cil"
     se_map = sys_inner / "system_ext" / "etc" / "selinux" / "mapping" / f"{vers}.cil"
@@ -1586,11 +1618,11 @@ def apply(context):
                 return False
 
     # 5. Patched fstab bind-mount & persistent post-fs boot logger
-    _install_boot_logger(sys_inner, target_vendor, logger)
-    _install_poplar_boot_compat(sys_inner, logger)
+    _install_boot_logger(sys_inner, target_vendor, logger, fs_type=fs_type)
+    _install_xz2c_boot_compat(sys_inner, logger)
 
-    # 6. Port Sony Camera (SemcCameraUI) & AOSP WebView (for Google login)
-    _port_sony_camera(sys_inner, target_sys_inner, logger)
+    # 6. Port Camera (SemcCameraUI or LineageOS Aperture) & AOSP WebView (for Google login)
+    _port_camera(sys_inner, target_sys_inner, logger)
 
     src_webview = target_sys_inner / "product" / "app" / "webview" / "webview.apk"
     if src_webview.exists():
@@ -1611,8 +1643,7 @@ def apply(context):
             dst_jni.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_jni, dst_jni)
             dst_jni.chmod(0o644)
-        src_rro = target_sys_inner / "product" / "overlay" / "LatinIME__lineage_poplar__auto_generated_rro_product.apk"
-        if src_rro.exists():
+        for src_rro in (target_sys_inner / "product" / "overlay").glob("LatinIME__*__auto_generated_rro_product.apk"):
             dst_rro = sys_inner / "product" / "overlay" / src_rro.name
             dst_rro.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_rro, dst_rro)
@@ -1624,8 +1655,8 @@ def apply(context):
     _fix_nfc_compat(sys_inner, target_sys_inner, logger)
     _install_stock_audio(sar_root, sys_inner, logger)
     _fix_default_wallpaper(sar_root, logger)
-    _install_poplar_display_overlay(sys_inner, base_dir, logger)
-    _install_poplar_systemui_overlay(sys_inner, base_dir, logger)
+    _install_xz2c_display_overlay(sys_inner, base_dir, logger)
+    _install_xz2c_systemui_overlay(sys_inner, base_dir, logger)
 
-    logger.success("XZ1 (poplar) compatibility layer applied.")
+    logger.success("XZ2 Compact (xz2c) compatibility layer applied.")
     return True

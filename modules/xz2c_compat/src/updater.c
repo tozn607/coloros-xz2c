@@ -1,5 +1,5 @@
 // updater.c - Standalone Native Recovery Installer & ZIP64 Stream Unsparser
-// Target: Sony Xperia XZ1 (poplar / msm8998)
+// Target: Sony Xperia XZ2 Compact (xz2c / sdm845)
 // Freestanding static Linux AArch64 executable; immune to Busybox/Toybox unzip ZIP64 bugs.
 
 typedef unsigned char uint8_t;
@@ -371,20 +371,47 @@ static int stream_unsparse(int in_fd, int out_fd, uint64_t payload_size, int64_t
   return 0;
 }
 
-static const char *boot_paths[] = {
-    "/dev/block/bootdevice/by-name/boot",
-    "/dev/block/by-name/boot",
-    NULL};
+static char g_boot_a[64] = "/dev/block/bootdevice/by-name/boot_a";
+static char g_boot_b[64] = "/dev/block/bootdevice/by-name/boot_b";
+static char g_boot_a2[64] = "/dev/block/by-name/boot_a";
+static char g_boot_b2[64] = "/dev/block/by-name/boot_b";
+static const char *boot_paths_a[] = {g_boot_a, g_boot_a2, "/dev/block/bootdevice/by-name/boot", "/dev/block/by-name/boot", NULL};
+static const char *boot_paths_b[] = {g_boot_b, g_boot_b2, "/dev/block/bootdevice/by-name/boot", "/dev/block/by-name/boot", NULL};
 
-static const char *vendor_paths[] = {
-    "/dev/block/bootdevice/by-name/vendor",
-    "/dev/block/by-name/vendor",
-    NULL};
+static char g_ven_a[64] = "/dev/block/bootdevice/by-name/vendor_a";
+static char g_ven_b[64] = "/dev/block/bootdevice/by-name/vendor_b";
+static char g_ven_a2[64] = "/dev/block/by-name/vendor_a";
+static char g_ven_b2[64] = "/dev/block/by-name/vendor_b";
+static const char *vendor_paths_a[] = {g_ven_a, g_ven_a2, "/dev/block/bootdevice/by-name/vendor", "/dev/block/by-name/vendor", NULL};
+static const char *vendor_paths_b[] = {g_ven_b, g_ven_b2, "/dev/block/bootdevice/by-name/vendor", "/dev/block/by-name/vendor", NULL};
 
-static const char *system_paths[] = {
-    "/dev/block/bootdevice/by-name/system",
-    "/dev/block/by-name/system",
-    NULL};
+static char g_sys_a[64] = "/dev/block/bootdevice/by-name/system_a";
+static char g_sys_b[64] = "/dev/block/bootdevice/by-name/system_b";
+static char g_sys_a2[64] = "/dev/block/by-name/system_a";
+static char g_sys_b2[64] = "/dev/block/by-name/system_b";
+static const char *system_paths_a[] = {g_sys_a, g_sys_a2, "/dev/block/bootdevice/by-name/system", "/dev/block/by-name/system", NULL};
+static const char *system_paths_b[] = {g_sys_b, g_sys_b2, "/dev/block/bootdevice/by-name/system", "/dev/block/by-name/system", NULL};
+
+static int detect_slot_b(void) {
+  long fd = sys_syscall4(__NR_openat, AT_FDCWD, (long)"/proc/cmdline", O_RDONLY, 0);
+  if (fd < 0)
+    return 0;
+  char buf[4096];
+  long n = sys_syscall3(__NR_read, fd, (long)buf, sizeof(buf) - 1);
+  sys_syscall1(__NR_close, fd);
+  if (n <= 0)
+    return 0;
+  buf[n] = '\0';
+  const char *needle = "androidboot.slot_suffix=_b";
+  for (long i = 0; buf[i]; i++) {
+    int j = 0;
+    while (needle[j] && buf[i + j] == needle[j])
+      j++;
+    if (!needle[j])
+      return 1;
+  }
+  return 0;
+}
 
 static const char *find_device(const char **candidates) {
   for (int i = 0; candidates[i]; i++) {
@@ -443,8 +470,8 @@ void main_app(int argc, char **argv) {
 
   ui_print(" ");
   ui_print("==================================================");
-  ui_print(" ColorOS 17 for Sony Xperia XZ1 (poplar)");
-  ui_print(" Native ZIP64 Streaming Installer");
+  ui_print(" ColorOS 17 for Sony Xperia XZ2 Compact (xz2c)");
+  ui_print(" Native ZIP64 Streaming Installer (A/B)");
   ui_print("==================================================");
 
   if (!zip_path) {
@@ -458,9 +485,11 @@ void main_app(int argc, char **argv) {
     sys_syscall1(__NR_exit, 1);
   }
 
-  const char *boot_dev = find_device(boot_paths);
-  const char *vendor_dev = find_device(vendor_paths);
-  const char *system_dev = find_device(system_paths);
+  int is_slot_b = detect_slot_b();
+  ui_print(is_slot_b ? "[*] Detected active slot: _b" : "[*] Detected active slot: _a");
+  const char *boot_dev = find_device(is_slot_b ? boot_paths_b : boot_paths_a);
+  const char *vendor_dev = find_device(is_slot_b ? vendor_paths_b : vendor_paths_a);
+  const char *system_dev = find_device(is_slot_b ? system_paths_b : system_paths_a);
 
   if (!boot_dev || !vendor_dev || !system_dev) {
     ui_print("[-] ERROR: Target block devices (boot/vendor/system) not found!");
