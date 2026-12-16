@@ -279,7 +279,7 @@ def _patch_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/soundtrigger_middleware/SoundTriggerModule;", "attachToHal"): (
             "replace",
             bytes.fromhex("0d001a028e5171308418210028de"),
-            bytes.fromhex("0d001a028e517130841821002700"),
+            bytes.fromhex("0d002700000000000000000028de"),
         ),
     }
     _patch_jar_methods(sys_inner / "framework" / "services.jar", patches, logger)
