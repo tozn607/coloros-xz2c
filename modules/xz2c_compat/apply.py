@@ -381,6 +381,38 @@ def _patch_libprocessgroup_setup(sys_inner: Path, logger):
             logger.info(f"  [+] Stripped cpuset_v2_mode from {rel_path}")
 
 
+def _patch_libui_gralloc2(sys_inner: Path, logger):
+    """Bypass API > 35 Gralloc4+ gate in libui.so so Gralloc 2.1 mapper works on xz2c."""
+    specs = {
+        "lib64/libui.so": [
+            (bytes.fromhex("f9b200941f8c0071ac050054"), bytes.fromhex("f9b200941f8c00711f2003d5")),
+            (bytes.fromhex("2fb000941f8c0071ac030054"), bytes.fromhex("2fb000941f8c00711f2003d5")),
+            (bytes.fromhex("b82400941f8c00716c000054"), bytes.fromhex("b82400941f8c00711f2003d5")),
+        ],
+        "lib/libui.so": [
+            (bytes.fromhex("24f03eea23281bdc"), bytes.fromhex("24f03eea232800bf")),
+            (bytes.fromhex("07f0feed232803dc"), bytes.fromhex("07f0feed232800bf")),
+        ],
+    }
+    for rel_path, pairs in specs.items():
+        so_path = sys_inner / rel_path
+        if not so_path.exists() or so_path.is_symlink():
+            continue
+        data = so_path.read_bytes()
+        patched = 0
+        for old_b, new_b in pairs:
+            assert len(old_b) == len(new_b)
+            if new_b in data and old_b not in data:
+                continue
+            hits = data.count(old_b)
+            assert hits == 1, f"Expected 1 occurrence of {old_b.hex()} in {rel_path}, found {hits}"
+            data = data.replace(old_b, new_b, 1)
+            patched += 1
+        if patched:
+            so_path.write_bytes(data)
+            logger.info(f"  [+] Bypassed API>35 gralloc4+ gate ({patched} site(s)) in {rel_path}")
+
+
 def _patch_oplus_performance_hal(sys_inner: Path, logger):
     """No-op OplusPerformanceController::initHal() so MediaCodec/Audio don't block 5s/20s on missing IPerformance."""
     sym_name = "_ZN6vendor5oplus8hardware11performance26OplusPerformanceController7initHalEv"
@@ -1902,6 +1934,7 @@ def apply(context):
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
     _patch_libprocessgroup_setup(sys_inner, logger)
+    _patch_libui_gralloc2(sys_inner, logger)
     _patch_oplus_performance_hal(sys_inner, logger)
     _patch_inputflinger_ex(sys_inner, logger)
     _patch_qti_updateprof(sys_inner, logger)
