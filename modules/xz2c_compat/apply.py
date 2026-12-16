@@ -414,10 +414,14 @@ def _patch_libui_gralloc2(sys_inner: Path, logger):
 
 
 def _patch_gpuservice_ebpf(sys_inner: Path, logger):
-    """No-op GpuWorkeBPF::initialize() in libgpuserviceextimpl.so for Linux 4.9 (no gpu_work eBPF maps)."""
+    """No-op GpuWorkeBPF::initialize() and GpuWork::initialize() for Linux 4.9 (no gpu_work eBPF maps)."""
     sym_name = "_ZN7android11GpuWorkeBPF10initializeEv"
     for rel_path in ("system_ext/lib64/libgpuserviceextimpl.so", "system_ext/lib/libgpuserviceextimpl.so"):
         _patch_elf_symbol_ret0(sys_inner / rel_path, sym_name, logger, "android::GpuWorkeBPF::initialize")
+
+    gpuwork_sym = "_ZN7android7gpuwork7GpuWork10initializeEv"
+    for rel_path in ("lib64/libgpuwork.so", "lib/libgpuwork.so"):
+        _patch_elf_symbol_ret0(sys_inner / rel_path, gpuwork_sym, logger, "android::gpuwork::GpuWork::initialize")
 
 
 def _patch_oplus_performance_hal(sys_inner: Path, logger):
