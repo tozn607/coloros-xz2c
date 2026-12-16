@@ -366,6 +366,21 @@ def _patch_libdmabufheap(sys_inner: Path, logger):
             logger.warn(f"  [!] Could not find DmabufSetName symbol in {rel_path}")
 
 
+def _patch_libprocessgroup_setup(sys_inner: Path, logger):
+    """Strip Linux 6.x cpuset_v2_mode mount option from libprocessgroup_setup.so for Linux 4.9 cgroup v1."""
+    old = b",noprefix,cpuset_v2_mode\x00"
+    new = b",noprefix" + b"\x00" * 16
+    assert len(old) == len(new)
+    for rel_path in ("lib64/libprocessgroup_setup.so", "lib/libprocessgroup_setup.so"):
+        so_path = sys_inner / rel_path
+        if not so_path.exists() or so_path.is_symlink():
+            continue
+        data = so_path.read_bytes()
+        if old in data:
+            so_path.write_bytes(data.replace(old, new))
+            logger.info(f"  [+] Stripped cpuset_v2_mode from {rel_path}")
+
+
 def _patch_oplus_performance_hal(sys_inner: Path, logger):
     """No-op OplusPerformanceController::initHal() so MediaCodec/Audio don't block 5s/20s on missing IPerformance."""
     sym_name = "_ZN6vendor5oplus8hardware11performance26OplusPerformanceController7initHalEv"
@@ -1848,6 +1863,7 @@ def apply(context):
 
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
+    _patch_libprocessgroup_setup(sys_inner, logger)
     _patch_oplus_performance_hal(sys_inner, logger)
     _patch_inputflinger_ex(sys_inner, logger)
     _patch_qti_updateprof(sys_inner, logger)
