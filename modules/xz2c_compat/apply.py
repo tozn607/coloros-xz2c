@@ -161,7 +161,15 @@ def _patch_dex_methods(dex_bytes: bytes, patches: dict[tuple[str, str], bytes], 
                     spec = patches[key]
                     regs_sz, _ins, _outs, _tries, _dbg, insns_size = struct.unpack_from("<HHHHII", data, code_off)
                     ins_start = code_off + 16
-                    if isinstance(spec, tuple):
+                    if isinstance(spec, tuple) and len(spec) == 3 and spec[0] == "replace":
+                        _, old_b, new_b = spec
+                        ins_end = ins_start + insns_size * 2
+                        ins_slice = bytes(data[ins_start:ins_end])
+                        if len(old_b) == len(new_b) and ins_slice.count(old_b) == 1:
+                            pos_in_ins = ins_slice.index(old_b)
+                            data[ins_start + pos_in_ins:ins_start + pos_in_ins + len(new_b)] = new_b
+                            applied.append(key)
+                    elif isinstance(spec, tuple):
                         expected_prefix, new_prefix = spec
                         if insns_size * 2 >= len(expected_prefix) and len(expected_prefix) == len(new_prefix):
                             if data[ins_start:ins_start + len(expected_prefix)] == expected_prefix:
@@ -270,6 +278,28 @@ def _patch_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/locksettings/LockSettingsService;", "enforceFrpNotActive"): bytes.fromhex("0e00"),
     }
     _patch_jar_methods(sys_inner / "framework" / "services.jar", patches, logger)
+
+
+def _patch_service_connectivity_jar(jar_path: Path, logger):
+    """Gate Android 16/17-only BpfNetMaps entries in service-connectivity.jar for Linux 4.9 netd.o."""
+    cls_bpf = "Landroid/net/connectivity/com/android/server/BpfNetMaps;"
+    cls_dep = "Landroid/net/connectivity/com/android/server/BpfNetMaps$Dependencies;"
+    ret_false = bytes.fromhex("12000f00")
+    patches = {
+        (cls_bpf, "initBpfMaps"): (
+            "replace",
+            bytes.fromhex("7100220b00000a0038009f00"),
+            bytes.fromhex("0e0000000000000000000000"),
+        ),
+        (cls_bpf, "isL4sSupported"): ret_false,
+        (cls_bpf, "isAccessLocalNetworkPermissionEnabled"): ret_false,
+        (cls_bpf, "isLocalNetMetricsEnabled"): ret_false,
+        (cls_bpf, "isLoopbackAccessMetricsEnabled"): ret_false,
+        (cls_bpf, "isPermissionPropagationEnabled"): ret_false,
+        (cls_bpf, "isUidMigrationEnabled"): ret_false,
+        (cls_dep, "isAccessLocalNetworkPermissionEnabled"): ret_false,
+    }
+    _patch_jar_methods(jar_path, patches, logger)
 
 
 def _patch_oplus_bindermonitor(sys_inner: Path, logger):
@@ -1175,6 +1205,7 @@ def _convert_single_erofs_apex(
     avbtool_bin: Path,
     zipalign_bin: Path,
     apksigner_bin: Path,
+    logger=None,
 ) -> str:
     """Convert one EROFS APEX to EXT4 (re-signing AVB + APK) if EROFS or runtime.apex."""
     with zipfile.ZipFile(apex_path, "r") as zin:
@@ -1212,6 +1243,8 @@ def _convert_single_erofs_apex(
         if is_uprobestats:
             (payload_root / "bin" / "uprobestatsbpfload").unlink(missing_ok=True)
             shutil.rmtree(payload_root / "etc" / "bpf", ignore_errors=True)
+        if is_tethering:
+            _patch_service_connectivity_jar(payload_root / "javalib" / "service-connectivity.jar", logger)
 
         shutil.rmtree(payload_root / "lost+found", ignore_errors=True)
 
@@ -1398,7 +1431,7 @@ def _convert_erofs_apexes_to_ext4(sys_inner: Path, base_dir: Path, bin_dir: Path
             pool.submit(
                 _convert_single_erofs_apex,
                 ap, pubkey_bytes, avb_key, pk8, cert, bin_dir,
-                mke2fs_bin, e2fsdroid_bin, avbtool_bin, zipalign_bin, apksigner_bin,
+                mke2fs_bin, e2fsdroid_bin, avbtool_bin, zipalign_bin, apksigner_bin, logger,
             )
             for ap in apex_files
         ]
