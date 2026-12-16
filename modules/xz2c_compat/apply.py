@@ -1160,7 +1160,8 @@ def _convert_single_erofs_apex(
 
     is_erofs = len(pay_hdr) >= 1028 and struct.unpack_from("<I", pay_hdr, 1024)[0] == 0xE0F5E1E2
     is_runtime = apex_path.name == "com.android.runtime.apex"
-    if not is_erofs and not is_runtime:
+    is_uprobestats = apex_path.name == "com.android.uprobestats.apex"
+    if not is_erofs and not is_runtime and not is_uprobestats:
         return "skip"
 
     with tempfile.TemporaryDirectory(prefix=f"apex_{apex_path.stem}_") as td:
@@ -1181,6 +1182,10 @@ def _convert_single_erofs_apex(
                 ("bin/linker", False),
             ):
                 _patch_bionic_file(payload_root / rel, is_64)
+
+        if is_uprobestats:
+            (payload_root / "bin" / "uprobestatsbpfload").unlink(missing_ok=True)
+            shutil.rmtree(payload_root / "etc" / "bpf", ignore_errors=True)
 
         shutil.rmtree(payload_root / "lost+found", ignore_errors=True)
 
@@ -1206,6 +1211,12 @@ def _convert_single_erofs_apex(
                     continue
                 else:
                     p_rel = p_raw
+                if is_uprobestats and (
+                    p_rel == "bin/uprobestatsbpfload"
+                    or p_rel == "etc/bpf"
+                    or p_rel.startswith("etc/bpf/")
+                ):
+                    continue
                 if p_rel and p_rel not in seen_fs:
                     seen_fs.add(p_rel)
                     fs_lines.append(f"{p_rel} {' '.join(parts[1:])}\n")
@@ -1793,9 +1804,9 @@ def apply(context):
     # netbpfload + BPF objects, bpfloader, & /system/etc/bpf.
     apex_dir = sys_inner / "apex"
     target_uprobestats = target_sys_inner / "apex" / "com.android.uprobestats.capex"
-    for old_ap in apex_dir.glob("com.*uprobestats*"):
-        old_ap.unlink(missing_ok=True)
     if target_uprobestats.exists():
+        for old_ap in apex_dir.glob("com.*uprobestats*"):
+            old_ap.unlink(missing_ok=True)
         with zipfile.ZipFile(target_uprobestats, "r") as z:
             if "original_apex" in z.namelist():
                 dst_ap = apex_dir / "com.android.uprobestats.apex"
@@ -1806,7 +1817,7 @@ def apply(context):
                 shutil.copy2(target_uprobestats, apex_dir / "com.android.uprobestats.capex")
                 logger.info("  [+] Ported xz2c 4.9-compatible com.android.uprobestats.capex")
     else:
-        logger.info("  [-] Removed incompatible donor uprobestats APEX (not present on 4.9 base)")
+        logger.info("  [+] Keeping donor com.android.uprobestats.apex (uprobestatsbpfload/bpf will be stripped during EXT4 conversion)")
 
     target_tethering = target_sys_inner / "apex" / "com.android.tethering.capex"
     if target_tethering.exists():
