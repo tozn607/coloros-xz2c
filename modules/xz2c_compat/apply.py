@@ -292,6 +292,7 @@ def _patch_service_connectivity_jar(jar_path: Path, logger):
     cls_lne = "Landroid/net/connectivity/com/android/server/connectivity/LocalNetEventListener;"
     cls_lne_dep = "Landroid/net/connectivity/com/android/server/connectivity/LocalNetEventListener$Dependencies;"
     ret_false = bytes.fromhex("12000f00")
+    ret_void = bytes.fromhex("0e00")
     patches = {
         (cls_bpf, "initBpfMaps"): (
             "replace",
@@ -304,11 +305,34 @@ def _patch_service_connectivity_jar(jar_path: Path, logger):
         (cls_bpf, "isLoopbackAccessMetricsEnabled"): ret_false,
         (cls_bpf, "isPermissionPropagationEnabled"): ret_false,
         (cls_bpf, "isUidMigrationEnabled"): ret_false,
+        (cls_bpf, "getChunkPermForUid"): ret_false,
         (cls_dep, "isAccessLocalNetworkPermissionEnabled"): ret_false,
         (cls_lne_dep, "getFileDescriptor"): bytes.fromhex("12001100"),
-        (cls_lne, "start"): bytes.fromhex("0e00"),
+        (cls_lne, "start"): ret_void,
         (cls_lne, "consumeEvents"): ret_false,
     }
+    for m_name in (
+        "addUidToLocalNetBlockMap",
+        "removeUidFromLocalNetBlockMap",
+        "addLocalNetAccess",
+        "removeLocalNetAccess",
+        "addLocalNetUidAccess",
+        "removeLocalNetUidAccess",
+        "addLocalNetUidHostAccess",
+        "removeLocalNetHostAllowlistForInterface",
+        "updateLocalNetAccessMap",
+        "updateLocalNetUidHostAllowlistMap",
+        "incrementLnpGenerationId",
+        "setL4sEnabled",
+        "setChunkPermListForUids",
+        "dumpL4sEnabledConfig",
+        "dumpLocalNetNoteOpsConfig",
+        "dumpLoopbackAccessMetricsConfig",
+        "dumpLoopbackChecksConfig",
+        "dumpPermissionPropagationConfig",
+        "dumpUidMigrationConfig",
+    ):
+        patches[(cls_bpf, m_name)] = ret_void
     _patch_jar_methods(jar_path, patches, logger)
 
 
