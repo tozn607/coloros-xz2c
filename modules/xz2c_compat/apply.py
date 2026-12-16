@@ -1315,6 +1315,94 @@ def _convert_erofs_apexes_to_ext4(sys_inner: Path, base_dir: Path, bin_dir: Path
     logger.success(f"  [+] Converted {converted} APEX(es) to EXT4 (4096-byte aligned & AVB/APK signed)")
 
 
+def _install_xz2c_first_stage_init(sar_root: Path, sys_inner: Path, target_sys_inner: Path, logger):
+    """Port stock xz2c first-stage init + isolated linker64/libs in /system/xinit for legacy SAR handoff."""
+    src_init = target_sys_inner / "bin" / "init"
+    src_linker = target_sys_inner / "bin" / "bootstrap" / "linker64"
+    if not src_init.exists() or not src_linker.exists():
+        logger.warn("  [!] Missing xz2c stock init or bootstrap linker64; skipping /system/xinit.")
+        return
+
+    xinit_dir = sys_inner / "xinit"
+    shutil.rmtree(xinit_dir, ignore_errors=True)
+    xinit_dir.mkdir(parents=True, exist_ok=True)
+    xinit_dir.chmod(0o755)
+
+    # 1. Patch linker64 default library search path /system/lib64 -> /system/xinit
+    linker_bytes = src_linker.read_bytes()
+    old_lib = b"/system/lib64\x00"
+    new_lib = b"/system/xinit\x00"
+    assert len(old_lib) == len(new_lib)
+    if old_lib not in linker_bytes:
+        raise RuntimeError("Expected /system/lib64\\0 in xz2c bootstrap linker64")
+    dst_linker = xinit_dir / "linker64"
+    dst_linker.write_bytes(linker_bytes.replace(old_lib, new_lib))
+    dst_linker.chmod(0o755)
+
+    # 2. Patch init PT_INTERP /system/bin/bootstrap/linker64 -> /system/xinit/linker64
+    init_bytes = src_init.read_bytes()
+    old_interp = b"/system/bin/bootstrap/linker64\x00"
+    new_interp = b"/system/xinit/linker64" + b"\x00" * 9
+    assert len(old_interp) == len(new_interp)
+    if init_bytes.count(old_interp) != 1:
+        raise RuntimeError(f"Expected 1 PT_INTERP in xz2c init, found {init_bytes.count(old_interp)}")
+    dst_init = xinit_dir / "init"
+    dst_init.write_bytes(init_bytes.replace(old_interp, new_interp, 1))
+    dst_init.chmod(0o755)
+
+    # 3. Copy xz2c bootstrap Bionic libs
+    bionic_libs = ("libc.so", "libm.so", "libdl.so", "libdl_android.so")
+    copied = 0
+    for lib in bionic_libs:
+        src_so = target_sys_inner / "lib64" / "bootstrap" / lib
+        if src_so.exists():
+            dst_so = xinit_dir / lib
+            shutil.copy2(src_so, dst_so)
+            dst_so.chmod(0o644)
+            copied += 1
+
+    # 4. Copy transitive non-Bionic DT_NEEDED libs of xz2c init
+    bionic_set = set(bionic_libs)
+    queue = [d for d in _dt_needed_elf64(src_init) if d not in bionic_set]
+    seen = set(queue)
+    tgt_lib64 = target_sys_inner / "lib64"
+    while queue:
+        name = queue.pop(0)
+        src_so = tgt_lib64 / name
+        if not src_so.exists() or src_so.is_symlink():
+            continue
+        dst_so = xinit_dir / name
+        if not dst_so.exists():
+            shutil.copy2(src_so, dst_so)
+            dst_so.chmod(0o644)
+            copied += 1
+        for dep in _dt_needed_elf64(src_so):
+            if dep not in seen and dep not in bionic_set:
+                seen.add(dep)
+                queue.append(dep)
+
+    # 5. Repoint /init -> /system/xinit/init
+    root_init = sar_root / "init"
+    if root_init.is_symlink() or root_init.exists():
+        root_init.unlink(missing_ok=True)
+    os.symlink("/system/xinit/init", root_init)
+
+    # 6. Append SELinux file contexts
+    plat_fc = sys_inner / "etc" / "selinux" / "plat_file_contexts"
+    if plat_fc.exists():
+        fc_txt = plat_fc.read_text(encoding="utf-8", errors="ignore")
+        if "/system/xinit" not in fc_txt:
+            with open(plat_fc, "a", encoding="utf-8") as f:
+                f.write(
+                    "\n# xz2c first-stage init\n"
+                    "/system/xinit(/.*)?         u:object_r:system_file:s0\n"
+                    "/system/xinit/init          u:object_r:init_exec:s0\n"
+                    "/system/xinit/linker64      u:object_r:system_linker_exec:s0\n"
+                )
+
+    logger.info(f"  [+] Ported xz2c first-stage init -> /system/xinit/init ({copied} libs, /init -> /system/xinit/init)")
+
+
 def _find_build_tool(name: str):
     p = shutil.which(name)
     if p:
@@ -1924,10 +2012,11 @@ def apply(context):
     _install_xz2c_display_overlay(sys_inner, base_dir, logger)
     _install_xz2c_systemui_overlay(sys_inner, base_dir, logger)
 
-    # 8. Linux 4.9 Bionic MADV_WIPEONFORK patch & EROFS -> EXT4 APEX conversion
+    # 8. Linux 4.9 Bionic MADV_WIPEONFORK patch, EROFS -> EXT4 APEX conversion, & xz2c first-stage init
     _patch_bionic_madv_wipeonfork(sys_inner, logger)
     if fs_type == "ext4":
         _convert_erofs_apexes_to_ext4(sys_inner, base_dir, bin_dir, logger)
+    _install_xz2c_first_stage_init(sar_root, sys_inner, target_sys_inner, logger)
 
     logger.success("XZ2 Compact (xz2c) compatibility layer applied.")
     return True

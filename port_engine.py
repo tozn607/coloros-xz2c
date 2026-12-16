@@ -328,9 +328,10 @@ class PortEngine:
                     uid, gid, mode, cap = fs_map[rel_p]
                 else:
                     in_bin = "/bin/" in f"/{rel_p}/" or "/xbin/" in f"/{rel_p}/"
+                    is_exec = not is_dir and not is_sym and os.access(Path(root) / name, os.X_OK)
                     uid = "0"
-                    gid = "2000" if (in_bin or (is_dir and rel_p.endswith(("/bin", "/xbin")))) else "0"
-                    mode = "0777" if is_sym else ("0755" if (is_dir or in_bin) else "0644")
+                    gid = "2000" if (in_bin or is_exec or (is_dir and rel_p.endswith(("/bin", "/xbin")))) else "0"
+                    mode = "0777" if is_sym else ("0755" if (is_dir or in_bin or is_exec) else "0644")
                     cap = None
 
                 if rel_p not in seen:
