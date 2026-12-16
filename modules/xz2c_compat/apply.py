@@ -9,6 +9,7 @@ Sony Xperia XZ2 Compact (xz2c / sdm845) Compatibility Module (order=30)
 """
 
 import hashlib
+import lzma
 import os
 import re
 import shutil
@@ -393,11 +394,11 @@ def _patch_elf_symbol_ret0(so_path: Path, sym_name: str, logger, label: str = No
     patched = False
     if ei_class == 2:
         e_phoff, e_shoff = struct.unpack_from("<QQ", data, 32)
-        e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from("<HHHH", data, 54)
+        e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHHHH", data, 54)
         phdrs = [struct.unpack_from("<IIQQQQQQ", data, e_phoff + i * e_phentsize) for i in range(e_phnum)]
         shdrs = [struct.unpack_from("<IIQQQQIIQQ", data, e_shoff + i * e_shentsize) for i in range(e_shnum)]
         for sh in shdrs:
-            if sh[1] != 11:  # SHT_DYNSYM
+            if sh[1] not in (2, 11):  # SHT_SYMTAB or SHT_DYNSYM
                 continue
             strtab = shdrs[sh[6]]
             strs = data[strtab[4]:strtab[4] + strtab[5]]
@@ -416,6 +417,45 @@ def _patch_elf_symbol_ret0(so_path: Path, sym_name: str, logger, label: str = No
                             break
                     break
             if patched:
+                break
+        if not patched and e_shstrndx < len(shdrs):
+            shstr = shdrs[e_shstrndx]
+            shstrs = data[shstr[4]:shstr[4] + shstr[5]]
+            for sh in shdrs:
+                end = shstrs.find(b"\x00", sh[0])
+                sname = shstrs[sh[0]:end].decode("utf-8", errors="ignore") if end != -1 else ""
+                if sname != ".gnu_debugdata":
+                    continue
+                try:
+                    dbg = lzma.decompress(bytes(data[sh[4]:sh[4] + sh[5]]))
+                except Exception:
+                    break
+                if len(dbg) < 64 or dbg[:4] != b"\x7fELF":
+                    break
+                d_shoff = struct.unpack_from("<Q", dbg, 40)[0]
+                d_shentsize, d_shnum = struct.unpack_from("<HH", dbg, 58)
+                d_shdrs = [struct.unpack_from("<IIQQQQIIQQ", dbg, d_shoff + i * d_shentsize) for i in range(d_shnum)]
+                for dsh in d_shdrs:
+                    if dsh[1] != 2 or not dsh[9]:  # SHT_SYMTAB
+                        continue
+                    dstr = d_shdrs[dsh[6]]
+                    dstrs = dbg[dstr[4]:dstr[4] + dstr[5]]
+                    for off in range(dsh[4], dsh[4] + dsh[5], dsh[9]):
+                        st_name, _, _, _, st_val, _ = struct.unpack_from("<IBBHQQ", dbg, off)
+                        if st_val == 0:
+                            continue
+                        end = dstrs.find(b"\x00", st_name)
+                        name = dstrs[st_name:end].decode("utf-8", errors="ignore") if end != -1 else ""
+                        if name == sym_name:
+                            for p_type, _, p_off, p_vaddr, _, p_filesz, _, _ in phdrs:
+                                if p_type == 1 and p_vaddr <= st_val < p_vaddr + p_filesz:
+                                    foff = p_off + (st_val - p_vaddr)
+                                    data[foff:foff + 8] = bytes.fromhex("00008052c0035fd6")  # mov w0, #0; ret
+                                    patched = True
+                                    break
+                            break
+                    if patched:
+                        break
                 break
     elif ei_class == 1:
         e_phoff, e_shoff = struct.unpack_from("<II", data, 28)
@@ -1241,6 +1281,15 @@ def _fix_nfc_compat(sys_inner: Path, target_sys_inner: Path, logger):
             shutil.copy2(src_conf, dst)
             dst.chmod(0o644)
         logger.info(f"  [+] Ported target stock {src_conf.relative_to(target_sys_inner)}")
+
+    nfc_jni = sys_inner / "lib64" / "libnfc_nci_jni.so"
+    if nfc_jni.exists():
+        _patch_elf_symbol_ret0(
+            nfc_jni,
+            "_ZN7androidL18nfcManager_doAbortEP7_JNIEnvP8_jobjectP8_jstring",
+            logger,
+            "libnfc_nci_jni.so (nfcManager_doAbort)",
+        )
 
 
 def _install_stock_audio(sar_root: Path, sys_inner: Path, logger):

@@ -293,7 +293,7 @@
     "persist.bluetooth.snooplogfilter.profiles.a2dp.enabled=false",
     "pm.dexopt.install=speed-profile",
     "pm.dexopt.bg-dexopt=speed-profile",
-    "ro.lmk.use_psi=true",
+    "ro.lmk.use_psi=false",
     "# === XZ2C AUDIO ===",
     "media.stagefright.audio.deep=true",
     "audio.offload.video=false",
