@@ -99,7 +99,6 @@
       "app/Aod*",
       "app/OplusPhoneActivation*",
       "app/OplusOperationManual*",
-      "app/RomUpdate*",
       "app/ViewTalk*",
       "app/SecurePay*",
       "app/KeKePay*",
@@ -196,7 +195,6 @@
       "app/PostmanService*",
       "priv-app/DeepThinker*",
       "priv-app/DFS*",
-      "app/OTA*",
       "app/OplusEngineerNetwork*",
       "opex/NetworkAssistSys.opex",
       "opex/odmf.opex"
