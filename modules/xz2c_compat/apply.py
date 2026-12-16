@@ -284,6 +284,8 @@ def _patch_service_connectivity_jar(jar_path: Path, logger):
     """Gate Android 16/17-only BpfNetMaps entries in service-connectivity.jar for Linux 4.9 netd.o."""
     cls_bpf = "Landroid/net/connectivity/com/android/server/BpfNetMaps;"
     cls_dep = "Landroid/net/connectivity/com/android/server/BpfNetMaps$Dependencies;"
+    cls_lne = "Landroid/net/connectivity/com/android/server/connectivity/LocalNetEventListener;"
+    cls_lne_dep = "Landroid/net/connectivity/com/android/server/connectivity/LocalNetEventListener$Dependencies;"
     ret_false = bytes.fromhex("12000f00")
     patches = {
         (cls_bpf, "initBpfMaps"): (
@@ -298,6 +300,9 @@ def _patch_service_connectivity_jar(jar_path: Path, logger):
         (cls_bpf, "isPermissionPropagationEnabled"): ret_false,
         (cls_bpf, "isUidMigrationEnabled"): ret_false,
         (cls_dep, "isAccessLocalNetworkPermissionEnabled"): ret_false,
+        (cls_lne_dep, "getFileDescriptor"): bytes.fromhex("12001100"),
+        (cls_lne, "start"): bytes.fromhex("0e00"),
+        (cls_lne, "consumeEvents"): ret_false,
     }
     _patch_jar_methods(jar_path, patches, logger)
 
