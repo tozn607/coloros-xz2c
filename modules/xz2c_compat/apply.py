@@ -170,13 +170,6 @@ def _patch_dex_methods(dex_bytes: bytes, patches: dict[tuple[str, str], bytes], 
                             pos_in_ins = ins_slice.index(old_b)
                             data[ins_start + pos_in_ins:ins_start + pos_in_ins + len(new_b)] = new_b
                             applied.append(key)
-                    elif isinstance(spec, tuple) and len(spec) == 2 and spec[0] == "notry":
-                        new_b = spec[1]
-                        if insns_size * 2 >= len(new_b):
-                            padded = new_b + b"\x00" * (insns_size * 2 - len(new_b))
-                            data[ins_start:ins_start + len(padded)] = padded
-                            struct.pack_into("<H", data, code_off + 6, 0)
-                            applied.append(key)
                     elif isinstance(spec, tuple):
                         expected_prefix, new_prefix = spec
                         if insns_size * 2 >= len(expected_prefix) and len(expected_prefix) == len(new_prefix):
@@ -413,10 +406,12 @@ def _patch_raise_to_wake(sys_inner: Path, logger):
                         0x010c,                                     # move-result-object v1
                         0x0111,                                     # return-object v1
                     ]
+                    units.extend([0x0000] * (66 - len(units)))       # pad up to catch_all_addr=66
+                    units.extend([0x000d, 0x0027, 0x0000])          # move-exception v0; throw v0
                     code_fw = struct.pack(f"<{len(units)}H", *units)
                     _patch_jar_methods(
                         fw_jar,
-                        {("Landroid/hardware/SensorManager;", "getSensorList"): ("notry", code_fw)},
+                        {("Landroid/hardware/SensorManager;", "getSensorList"): code_fw},
                         logger,
                     )
                 else:
