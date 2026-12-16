@@ -3,7 +3,7 @@
 ColorOS Debloat & ART Cache Cleanup Module (order=20)
 Trims heavy preinstalled apps in my_stock, my_product, my_heytap, my_bigball,
 system_ext, and system, and purges stale dexpreopt/oat/vdex caches so the
-merged image fits within XZ2C's 6144 MiB system partition.
+merged image fits within XZ2C's 8192 MiB system partition.
 """
 
 import glob
