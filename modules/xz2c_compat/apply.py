@@ -14,9 +14,11 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import zipfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from engine.extractors import unpack_image
 from engine.fs_utils import copy_tree_merge, patch_file_content
@@ -1049,6 +1051,270 @@ def _fix_default_wallpaper(sar_root: Path, logger):
         logger.info("  [+] Switched default first-boot wallpaper to static default_wallpaper.webp")
 
 
+def _patch_bionic_file(path: Path, is_64: bool) -> bool:
+    """Replace MADV_WIPEONFORK (0x12) with MADV_NORMAL (0x0) in Bionic _rs_init for Linux 4.9 compat."""
+    if not path.exists() or path.is_symlink() or not path.is_file():
+        return False
+    if is_64:
+        old = bytes.fromhex("018a805242028052f30300aa")  # mov w1, #0x450; mov w2, #0x12; mov x19, x0
+        new = bytes.fromhex("018a805202008052f30300aa")  # mov w1, #0x450; mov w2, #0x0;  mov x19, x0
+    else:
+        old = bytes.fromhex("20464ff489611222")          # mov r0, r4; mov.w r1, #0x448; movs r2, #0x12
+        new = bytes.fromhex("20464ff489610022")          # mov r0, r4; mov.w r1, #0x448; movs r2, #0x0
+    data = path.read_bytes()
+    hits = data.count(old)
+    if hits == 0:
+        return False
+    path.write_bytes(data.replace(old, new, 1))
+    return True
+
+
+def _patch_bionic_madv_wipeonfork(sys_inner: Path, logger):
+    """Patch bootstrap Bionic libc.so and linker/linker64 so Linux 4.9 doesn't abort on MADV_WIPEONFORK."""
+    targets = (
+        ("lib64/bootstrap/libc.so", True),
+        ("bin/bootstrap/linker64", True),
+        ("lib/bootstrap/libc.so", False),
+        ("bin/bootstrap/linker", False),
+    )
+    patched = 0
+    for rel, is_64 in targets:
+        if _patch_bionic_file(sys_inner / rel, is_64):
+            patched += 1
+    logger.info(f"  [+] Patched MADV_WIPEONFORK -> MADV_NORMAL in {patched} bootstrap Bionic binary/binaries")
+
+
+def _convert_single_erofs_apex(
+    apex_path: Path,
+    pubkey_bytes: bytes,
+    avb_key: Path,
+    pk8: Path,
+    cert: Path,
+    bin_dir: Path,
+    mke2fs_bin: Path,
+    e2fsdroid_bin: Path,
+    avbtool_bin: Path,
+    zipalign_bin: Path,
+    apksigner_bin: Path,
+) -> str:
+    """Convert one EROFS APEX to EXT4 (re-signing AVB + APK) if EROFS or runtime.apex."""
+    with zipfile.ZipFile(apex_path, "r") as zin:
+        entries = zin.infolist()
+        if "apex_payload.img" not in zin.namelist():
+            return "skip"
+        pay_hdr = zin.open("apex_payload.img").read(2048)
+
+    is_erofs = len(pay_hdr) >= 1028 and struct.unpack_from("<I", pay_hdr, 1024)[0] == 0xE0F5E1E2
+    is_runtime = apex_path.name == "com.android.runtime.apex"
+    if not is_erofs and not is_runtime:
+        return "skip"
+
+    with tempfile.TemporaryDirectory(prefix=f"apex_{apex_path.stem}_") as td:
+        td_p = Path(td)
+        raw_pay = td_p / "orig_payload.img"
+        with zipfile.ZipFile(apex_path, "r") as zin:
+            raw_pay.write_bytes(zin.read("apex_payload.img"))
+
+        unp = td_p / "unp"
+        unpack_image(raw_pay, unp, bin_dir)
+        payload_root = unp / "apex_payload" if (unp / "apex_payload").is_dir() else unp
+
+        if is_runtime:
+            for rel, is_64 in (
+                ("lib64/bionic/libc.so", True),
+                ("bin/linker64", True),
+                ("lib/bionic/libc.so", False),
+                ("bin/linker", False),
+            ):
+                _patch_bionic_file(payload_root / rel, is_64)
+
+        shutil.rmtree(payload_root / "lost+found", ignore_errors=True)
+
+        # Normalize fs_config
+        orig_fs = unp / "config" / "apex_payload_fs_config"
+        norm_fs = td_p / "fs_config"
+        fs_lines = []
+        seen_fs = set()
+        root_line = "/ 1000 1000 0755\n"
+        if orig_fs.exists():
+            for ln in orig_fs.read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = ln.strip().split()
+                if len(parts) < 4:
+                    continue
+                p_raw = parts[0].strip("/")
+                if p_raw == "apex_payload":
+                    root_line = f"/ {' '.join(parts[1:])}\n"
+                    continue
+                if p_raw.startswith("apex_payload/"):
+                    p_rel = p_raw[len("apex_payload/"):]
+                elif p_raw == "":
+                    root_line = f"/ {' '.join(parts[1:])}\n"
+                    continue
+                else:
+                    p_rel = p_raw
+                if p_rel and p_rel not in seen_fs:
+                    seen_fs.add(p_rel)
+                    fs_lines.append(f"{p_rel} {' '.join(parts[1:])}\n")
+        norm_fs.write_text(root_line + "".join(fs_lines), encoding="utf-8")
+
+        # Normalize file_contexts
+        orig_fc = unp / "config" / "apex_payload_file_contexts"
+        norm_fc = td_p / "file_contexts"
+        fc_lines = ["/.* u:object_r:system_file:s0\n"]
+        seen_fc = {"/.* u:object_r:system_file:s0"}
+        if orig_fc.exists():
+            for ln in orig_fc.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = ln.strip()
+                if not s or s.startswith("#") or not s.isascii():
+                    continue
+                parts = s.split()
+                if len(parts) < 2 or not parts[-1].startswith("u:object_r:"):
+                    continue
+                pat = parts[0]
+                if pat in ("/", "/apex_payload", "/apex_payload/"):
+                    continue
+                if pat.startswith("/apex_payload/"):
+                    pat = pat[len("/apex_payload"):]
+                entry = f"{pat} {parts[-1]}"
+                if entry not in seen_fc:
+                    seen_fc.add(entry)
+                    fc_lines.append(entry + "\n")
+        norm_fc.write_text("".join(fc_lines), encoding="utf-8")
+
+        content_bytes = 0
+        inode_count = 1
+        for root, dirs, files in os.walk(payload_root, followlinks=False):
+            inode_count += len(dirs) + len(files)
+            for fn in files:
+                fp = Path(root) / fn
+                if not fp.is_symlink():
+                    try:
+                        content_bytes += fp.stat().st_size
+                    except OSError:
+                        pass
+
+        img_size = max(content_bytes + 4 * 1024 * 1024, int(content_bytes * 1.15))
+        img_size = ((img_size + 4095) // 4096) * 4096
+        num_inodes = max(inode_count + 256, int(inode_count * 1.25))
+
+        ext4_pay = td_p / "ext4_payload.img"
+        subprocess.run(
+            [
+                str(mke2fs_bin), "-t", "ext4", "-b", "4096",
+                "-O", "^has_journal,ext_attr,dir_index,filetype,extent,sparse_super,large_file,huge_file,uninit_bg,dir_nlink,extra_isize",
+                "-m", "0", "-N", str(num_inodes), "-F", str(ext4_pay), str(img_size // 4096),
+            ],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        subprocess.run(
+            [
+                str(e2fsdroid_bin), "-e", "-T", "0",
+                "-C", str(norm_fs), "-S", str(norm_fc),
+                "-f", str(payload_root), "-a", "/", str(ext4_pay),
+            ],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        subprocess.run(
+            [
+                sys.executable, str(avbtool_bin), "add_hashtree_footer",
+                "--do_not_generate_fec", "--hashtable_algorithm", "sha256",
+                "--key", str(avb_key), "--algorithm", "SHA256_RSA4096",
+                "--image", str(ext4_pay),
+            ],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+
+        unaligned = td_p / "unaligned.apex"
+        aligned = td_p / "aligned.apex"
+        with zipfile.ZipFile(apex_path, "r") as zin, zipfile.ZipFile(unaligned, "w") as zout:
+            for info in zin.infolist():
+                if info.filename.startswith("META-INF/"):
+                    continue
+                zi = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+                zi.external_attr = info.external_attr
+                if info.filename == "apex_payload.img":
+                    zi.compress_type = zipfile.ZIP_STORED
+                    zout.writestr(zi, ext4_pay.read_bytes())
+                elif info.filename == "apex_pubkey":
+                    zi.compress_type = zipfile.ZIP_STORED
+                    zout.writestr(zi, pubkey_bytes)
+                else:
+                    zi.compress_type = info.compress_type
+                    zout.writestr(zi, zin.read(info.filename))
+
+        subprocess.run([str(zipalign_bin), "-f", "4096", str(unaligned), str(aligned)], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(
+            [
+                str(apksigner_bin), "sign",
+                "--key", str(pk8), "--cert", str(cert),
+                "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--v3-signing-enabled", "true",
+                str(aligned),
+            ],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+
+        # Verify page alignment and EXT4 superblock magic inside ZIP
+        with open(aligned, "rb") as f, zipfile.ZipFile(f, "r") as zchk:
+            pi = zchk.getinfo("apex_payload.img")
+            if pi.compress_type != zipfile.ZIP_STORED:
+                raise RuntimeError(f"{apex_path.name}: apex_payload.img not ZIP_STORED")
+            f.seek(pi.header_offset + 26)
+            fn_l, ex_l = struct.unpack("<HH", f.read(4))
+            data_off = pi.header_offset + 30 + fn_l + ex_l
+            if data_off % 4096 != 0:
+                raise RuntimeError(f"{apex_path.name}: apex_payload.img misaligned ({data_off})")
+            f.seek(data_off + 1080)
+            if struct.unpack("<H", f.read(2))[0] != 0xEF53:
+                raise RuntimeError(f"{apex_path.name}: apex_payload.img not EXT4")
+
+        shutil.copy2(aligned, apex_path)
+        apex_path.chmod(0o644)
+    return "converted"
+
+
+def _convert_erofs_apexes_to_ext4(sys_inner: Path, base_dir: Path, bin_dir: Path, logger):
+    """Convert EROFS APEX payloads in /system/apex to EXT4 for Linux 4.9 compatibility."""
+    apex_dir = sys_inner / "apex"
+    if not apex_dir.is_dir():
+        return
+    mke2fs_bin = bin_dir / "mke2fs"
+    e2fsdroid_bin = bin_dir / "e2fsdroid"
+    avbtool_bin = bin_dir / "avbtool"
+    zipalign_bin = _find_build_tool("zipalign")
+    apksigner_bin = _find_build_tool("apksigner")
+    avb_key = base_dir / "security" / "avb" / "testkey_rsa4096.pem"
+    pk8 = base_dir / "security" / "aosp_platform.pk8"
+    cert = base_dir / "security" / "aosp_platform.x509.pem"
+    if not all(p and p.exists() for p in (mke2fs_bin, e2fsdroid_bin, avbtool_bin, zipalign_bin, apksigner_bin, avb_key, pk8, cert)):
+        logger.error("  [-] Missing tools/keys for EROFS->EXT4 APEX conversion!")
+        raise RuntimeError("Missing tools/keys for EROFS->EXT4 APEX conversion")
+
+    with tempfile.TemporaryDirectory(prefix="apex_pubkey_") as td:
+        pubkey_path = Path(td) / "apex_pubkey"
+        subprocess.run(
+            [sys.executable, str(avbtool_bin), "extract_public_key", "--key", str(avb_key), "--output", str(pubkey_path)],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        pubkey_bytes = pubkey_path.read_bytes()
+
+    apex_files = sorted(apex_dir.glob("*.apex"))
+    logger.info(f"  [*] Converting EROFS APEXes in /system/apex to EXT4 ({len(apex_files)} candidates)...")
+    converted = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [
+            pool.submit(
+                _convert_single_erofs_apex,
+                ap, pubkey_bytes, avb_key, pk8, cert, bin_dir,
+                mke2fs_bin, e2fsdroid_bin, avbtool_bin, zipalign_bin, apksigner_bin,
+            )
+            for ap in apex_files
+        ]
+        for fut in futs:
+            if fut.result() == "converted":
+                converted += 1
+    logger.success(f"  [+] Converted {converted} APEX(es) to EXT4 (4096-byte aligned & AVB/APK signed)")
+
+
 def _find_build_tool(name: str):
     p = shutil.which(name)
     if p:
@@ -1657,6 +1923,11 @@ def apply(context):
     _fix_default_wallpaper(sar_root, logger)
     _install_xz2c_display_overlay(sys_inner, base_dir, logger)
     _install_xz2c_systemui_overlay(sys_inner, base_dir, logger)
+
+    # 8. Linux 4.9 Bionic MADV_WIPEONFORK patch & EROFS -> EXT4 APEX conversion
+    _patch_bionic_madv_wipeonfork(sys_inner, logger)
+    if fs_type == "ext4":
+        _convert_erofs_apexes_to_ext4(sys_inner, base_dir, bin_dir, logger)
 
     logger.success("XZ2 Compact (xz2c) compatibility layer applied.")
     return True
