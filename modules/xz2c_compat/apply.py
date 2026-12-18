@@ -317,6 +317,15 @@ def _patch_framework_jar(sys_inner: Path, logger):
     _patch_jar_methods(sys_inner / "framework" / "framework.jar", patches, logger)
 
 
+def _patch_oplus_framework_jar(sys_inner: Path, logger):
+    """Stub missing OplusFaceManager HAL lookups in oplus-framework.jar to stop SystemUI NPE log spam."""
+    patches = {
+        ("Landroid/hardware/face/OplusFaceManager$1;", "create"): bytes.fromhex("12001100"),
+        ("Landroid/hardware/face/OplusFaceManager;", "getLockoutAttemptDeadline"): bytes.fromhex("160000001000"),
+    }
+    _patch_jar_methods(sys_inner / "framework" / "oplus-framework.jar", patches, logger)
+
+
 def _dex_resolve(dex: bytes, types=(), methods=(), fields=()):
     """Resolve type, method, and field indices by descriptor/name/proto in a DEX buffer."""
     str_off = struct.unpack_from("<I", dex, 60)[0]
@@ -2450,6 +2459,7 @@ def apply(context):
     _patch_oplus_services_jar(sys_inner, logger)
     _patch_oplus_wifi_service_jar(sys_inner, logger)
     _patch_framework_jar(sys_inner, logger)
+    _patch_oplus_framework_jar(sys_inner, logger)
     _patch_raise_to_wake(sys_inner, logger)
     _patch_services_jar(sys_inner, logger)
     _disable_incompatible_services(sys_inner, logger)
