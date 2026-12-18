@@ -300,9 +300,19 @@ def _patch_oplus_wifi_service_jar(sys_inner: Path, logger):
 
 
 def _patch_framework_jar(sys_inner: Path, logger):
-    """Stub PerformanceManager.getPerformanceService() -> null to end performance-HAL NPE retry spam."""
+    """Stub PerformanceManager.getPerformanceService() -> null and allow ONE_SHOT pickup sensor via registerListener."""
     patches = {
         ("Landroid/os/PerformanceManager;", "getPerformanceService"): bytes.fromhex("12001100"),
+        ("Landroid/hardware/SystemSensorManager;", "registerListenerImpl"): (
+            "replace",
+            bytes.fromhex("0a06122733760a001a06"),
+            bytes.fromhex("0a06127733760a001a06"),
+        ),
+        ("Landroid/hardware/SystemSensorManager;", "unregisterListenerImpl"): (
+            "replace",
+            bytes.fromhex("0a001221331003000e00"),
+            bytes.fromhex("0a001271331003000e00"),
+        ),
     }
     _patch_jar_methods(sys_inner / "framework" / "framework.jar", patches, logger)
 
@@ -359,7 +369,7 @@ def _dex_resolve(dex: bytes, types=(), methods=(), fields=()):
 
 
 def _patch_raise_to_wake(sys_inner: Path, logger):
-    """Port Raise to Wake to XZ2c by bridging Oplus pickup sensor (0x1004b) -> hardware sns_tilt Wakeup (22)."""
+    """Port Raise to Wake to XZ2c by bridging Oplus pickup/tilt (0x1004b, 22) -> SOMC pickup_gesture (25)."""
     fw_jar = sys_inner / "framework" / "framework.jar"
     if fw_jar.exists():
         with zipfile.ZipFile(fw_jar, "r") as zf:
@@ -382,8 +392,10 @@ def _patch_raise_to_wake(sys_inner: Path, logger):
                 if all(v is not None for v in (*t_map.values(), *m_map.values())):
                     units = [
                         0x0014, 0x004b, 0x0001,                     # const v0, 0x1004b (Oplus pickup)
-                        0x0733, 0x0004,                             # if-ne v7, v0, +4 -> @7
-                        0x0713, 22,                                 # const/16 v7, 22 (TYPE_TILT_DETECTOR)
+                        0x7032, 0x0004,                             # if-eq v0, v7, +4 -> @7 (remap to 25)
+                        0x0013, 22,                                 # const/16 v0, 22 (TYPE_TILT_DETECTOR)
+                        0x7033, 0x0004,                             # if-ne v0, v7, +4 -> @11
+                        0x0713, 25,                                 # const/16 v7, 25 (TYPE_PICK_UP_GESTURE)
                         0x106e, m_map[("Landroid/hardware/SensorManager;", "getFullSensorList", "()Ljava/util/List;")], 0x0006,
                         0x000c,                                     # move-result-object v0
                         0xf112,                                     # const/4 v1, -1
@@ -435,7 +447,7 @@ def _patch_raise_to_wake(sys_inner: Path, logger):
                         0x0a38, 0x0014,                             # if-eqz v10, +20 -> @22
                         0x106e, m_map[("Landroid/hardware/Sensor;", "getType", "()I")], 0x0009,
                         0x000a,                                     # move-result v0
-                        0x0113, 22,                                 # const/16 v1, 22
+                        0x0113, 25,                                 # const/16 v1, 25 (TYPE_PICK_UP_GESTURE)
                         0x1033, 0x000c,                             # if-ne v0, v1, +12 -> @22
                         0xa054, f_map[("Landroid/hardware/SensorEvent;", "values", "[F")],
                         0x0038, 0x0008,                             # if-eqz v0, +8 -> @22
