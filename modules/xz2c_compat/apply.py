@@ -944,6 +944,7 @@ def _disable_incompatible_services(sys_inner: Path, logger):
     _disable_init_services(se_init / "self_init_theia_screen_monitor.rc", {"theia_screen_monitor"}, logger)
     _disable_init_services(se_init / "horae.rc", {"horae"}, logger)
     _disable_init_services(se_init / "init.oplus.debug.rc", {"readdump"}, logger)
+    _disable_init_services(se_init / "midasd.rc", {"midasd"}, logger)
 
 
 def _strip_xml_features(xml_path: Path, needles: list[str]) -> bool:
@@ -1315,6 +1316,21 @@ for pkg in com.google.android.gms com.google.android.gsf com.android.vending; do
     esac
 done
 /system/bin/settings put secure no_frozen "$cur_nf" 2>/dev/null || true
+
+# 4GB RAM optimization: expand zRAM to 2GiB lz4 and tune VM swap behavior
+if [ -b /dev/block/zram0 ] && [ -w /sys/block/zram0/disksize ]; then
+    cur_zram="$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)"
+    if [ "$cur_zram" -lt 2147483648 ] 2>/dev/null; then
+        /system/bin/swapoff /dev/block/zram0 2>/dev/null || true
+        echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+        echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+        echo 2147483648 > /sys/block/zram0/disksize 2>/dev/null || true
+        /system/bin/mkswap /dev/block/zram0 2>/dev/null || true
+        /system/bin/swapon /dev/block/zram0 2>/dev/null || true
+    fi
+fi
+echo 100 > /proc/sys/vm/swappiness 2>/dev/null || true
+echo 0 > /proc/sys/vm/page-cluster 2>/dev/null || true
 """,
         encoding="utf-8",
     )
