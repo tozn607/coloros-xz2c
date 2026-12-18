@@ -1359,6 +1359,36 @@ if [ -b /dev/block/zram0 ] && [ -w /sys/block/zram0/disksize ]; then
 fi
 echo 100 > /proc/sys/vm/swappiness 2>/dev/null || true
 echo 0 > /proc/sys/vm/page-cluster 2>/dev/null || true
+
+# Tune SDM845 schedutil for responsive UI bursts
+for c in 0 4; do
+    gov_dir="/sys/devices/system/cpu/cpu${c}/cpufreq/schedutil"
+    [ -d "$gov_dir" ] || continue
+    if [ "$c" = "0" ]; then
+        echo 1132800 > "$gov_dir/hispeed_freq" 2>/dev/null || true
+    else
+        echo 1536000 > "$gov_dir/hispeed_freq" 2>/dev/null || true
+    fi
+    echo 80 > "$gov_dir/hispeed_load" 2>/dev/null || true
+    echo 1 > "$gov_dir/iowait_boost_enable" 2>/dev/null || true
+    echo 40000 > "$gov_dir/down_rate_limit_us" 2>/dev/null || true
+done
+
+# Guard against incompatible NXP NFC HAL 5-second SIGABRT loop (no-op on working NFC)
+if [ -x /vendor/bin/hw/android.hardware.nfc-service.nxp ] && dmesg 2>/dev/null | grep -q "Service 'vendor.nfc_hal_service'.*SIGABRT"; then
+    stop vendor.nfc_hal_service 2>/dev/null || true
+    pm disable-user --user 0 com.android.nfc 2>/dev/null || true
+fi
+
+# One-time background AOT compilation of core UI apps (eliminates run-from-apk interpreter lag)
+if [ ! -f /data/local/tmp/.neva_core_dexopt_done ]; then
+    (
+        for pkg in com.android.systemui com.android.launcher com.android.settings com.android.inputmethod.latin com.android.vending com.google.android.gms; do
+            cmd package compile -m speed-profile -f "$pkg" >/dev/null 2>&1 || true
+        done
+        touch /data/local/tmp/.neva_core_dexopt_done 2>/dev/null || true
+    ) &
+fi
 """,
         encoding="utf-8",
     )
