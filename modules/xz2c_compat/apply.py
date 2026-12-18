@@ -251,6 +251,8 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/LedExtImpl;", "isIgnoreUpdateLights"): bytes.fromhex("12000f00"),
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessStagePoint"): bytes.fromhex("0e00"),
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/app/features/GameGpuControlPanel;", "onBootCompleted"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/am/AppErrorsExtImpl;", "notifyZygoteProcessAppCrashed"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/ColorDisplayServiceExtImpl;", "setColorModeExt"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/feature/OplusFeatureColorMode;", "updateColorMode"): bytes.fromhex("0e00"),
         # Normalize ColorOS 0..8191 perceptual OLED brightness to [0.016f, 1.0f] with gamma 2.0
@@ -793,6 +795,39 @@ def _patch_avenhancements_vpp(sys_inner: Path, logger):
             _patch_elf_symbol_ret0(so_path, sym_name, logger, "ExtendedACodec::setupOmxVpp")
 
 
+def _clean_multimedia_daemon_list(sys_inner: Path, logger):
+    """Disable Oplus VPP/audioBoost and mediaserver/sched boost blocks in Multimedia_Daemon_List.xml."""
+    xml_path = sys_inner / "system_ext" / "etc" / "Multimedia_Daemon_List.xml"
+    if not xml_path.is_file():
+        return
+    raw = xml_path.read_text(encoding="utf-8", errors="ignore")
+    text = re.sub(
+        r"(<name>vendor\.media\.vpp\.(?:sr|osie)\.internal\.enable</name>\s*<attribute>)1(</attribute>)",
+        r"\g<1>0\g<2>",
+        raw,
+    )
+    text = re.sub(
+        r"(<name>audioBoostEnable</name>\s*<attribute>)true(</attribute>)",
+        r"\g<1>false\g<2>",
+        text,
+    )
+    text = re.sub(
+        r"<mediaserver-boost>.*?</mediaserver-boost>",
+        "<mediaserver-boost>\n    </mediaserver-boost>",
+        text,
+        flags=re.S,
+    )
+    text = re.sub(
+        r"<media-sched-boost>.*?</media-sched-boost>",
+        "<media-sched-boost>\n    </media-sched-boost>",
+        text,
+        flags=re.S,
+    )
+    if text != raw:
+        xml_path.write_text(text, encoding="utf-8")
+        logger.info("  [+] Disabled VPP/audioBoost hooks in system_ext/etc/Multimedia_Daemon_List.xml")
+
+
 def _disable_init_services(rc_path: Path, service_names: set[str], logger):
     """Disable targeted init services (comment `start` triggers and add `disabled`)."""
     if not rc_path.exists():
@@ -887,6 +922,7 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "oplus.software.display.refreshrate_default_smart",
                 "oplus.software.fingeprint_optical_enabled",
                 "oplus.software.display.origin_roundcorner_support",
+                "oplus.software.display.screen_select",
                 "oplus.software.display.colormode_support",
                 "oplus.software.display.colormode_calibrate_support",
                 "oplus.software.display.multibits_dimming_support",
@@ -1009,6 +1045,14 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "oplus.software.display.resolution_switch_disableauto_support",
                 "oplus.software.display.sharpness_switch",
                 "oplus.software.display.game_color_plus_v2_support",
+                "oplus.software.video.sr_support",
+                "oplus.software.video.osie_support",
+                "oplus.software.audio.haptic_channel_support",
+            ],
+        ),
+        (
+            sar_root / "my_product" / "etc" / "permissions" / "oplus.product.feature_video_unique.xml",
+            [
                 "oplus.software.video.sr_support",
                 "oplus.software.video.osie_support",
             ],
@@ -2363,6 +2407,7 @@ def apply(context):
     _patch_inputflinger_ex(sys_inner, logger)
     _patch_qti_updateprof(sys_inner, logger)
     _patch_avenhancements_vpp(sys_inner, logger)
+    _clean_multimedia_daemon_list(sys_inner, logger)
     _patch_oplus_services_jar(sys_inner, logger)
     _patch_oplus_wifi_service_jar(sys_inner, logger)
     _patch_framework_jar(sys_inner, logger)
