@@ -160,7 +160,8 @@
       "priv-app/HeyTapSpeechAssist*",
       "priv-app/UMS*",
       "priv-app/DRS*",
-      "priv-app/OpenID*"
+      "priv-app/OpenID*",
+      "priv-app/SceneService*"
     ],
     "system": [
       "priv-app/LocalTransport*",
@@ -321,9 +322,11 @@
     "debug.sf.hw=1",
     "debug.hwui.renderer=skiagl",
     "debug.sf.latch_unsignaled=0",
-    "debug.renderengine.backend=skiagl",
-    "debug.hwui.use_buffer_age=false",
-    "debug.sf.disable_client_composition_cache=1",
+    "debug.renderengine.backend=skiaglthreaded",
+    "debug.hwui.use_buffer_age=true",
+    "debug.sf.disable_client_composition_cache=0",
+    "ro.surface_flinger.max_frame_buffer_acquired_buffers=3",
+    "vendor.gfx.perf_hint=CL_PERF_HINT_HIGH_QCOM",
     "debug.sf.enable_adpf_cpu_hint=1",
     "debug.hwui.use_hint_manager=true",
     "debug.sf.enable_transaction_tracing=false",
