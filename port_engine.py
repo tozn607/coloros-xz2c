@@ -731,6 +731,14 @@ class PortEngine:
                 pos = end
             assert patched_count >= 1, f"No MediaCodec blocks patched for {codec.decode()} in vendor.img!"
 
+        # Patch hvdcp_opti in-place: bypass ubsan mul-overflow abort in switch_profile (0x156c0 -> b 0x15398)
+        hvdcp_old = bytes.fromhex("693a183937ffff172055009447550094")
+        hvdcp_new = bytes.fromhex("693a183937ffff1736ffff1747550094")
+        hvdcp_hits = ven_data.count(hvdcp_old)
+        assert hvdcp_hits == 1, f"Expected 1 hvdcp_opti ubsan abort site in vendor.img, found {hvdcp_hits}"
+        ven_data = ven_data.replace(hvdcp_old, hvdcp_new, 1)
+        Logger.success("  [+] Patched vendor.img in-place (hvdcp_opti: bypass ubsan mul-overflow abort in switch_profile)")
+
         patched_ven.write_bytes(ven_data)
         del ven_data
         Logger.success(f"  [+] Patched vendor.img in-place (added can-swap-width-height to {total_patched} HEVC/VP8/VP9 HW decoder blocks)")
