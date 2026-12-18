@@ -739,6 +739,14 @@ class PortEngine:
         ven_data = ven_data.replace(hvdcp_old, hvdcp_new, 1)
         Logger.success("  [+] Patched vendor.img in-place (hvdcp_opti: bypass ubsan mul-overflow abort in switch_profile)")
 
+        # Expand zRAM from 25% (~910 MiB) to 60% (~2.2 GiB) in vendor fstab.qcom
+        zram_old = b"zramsize=25%"
+        zram_new = b"zramsize=60%"
+        zram_hits = ven_data.count(zram_old)
+        assert zram_hits == 1, f"Expected 1 zramsize=25% in vendor.img, found {zram_hits}"
+        ven_data = ven_data.replace(zram_old, zram_new, 1)
+        Logger.success("  [+] Patched vendor.img in-place (fstab.qcom zramsize=25% -> 60%)")
+
         patched_ven.write_bytes(ven_data)
         del ven_data
         Logger.success(f"  [+] Patched vendor.img in-place (added can-swap-width-height to {total_patched} HEVC/VP8/VP9 HW decoder blocks)")

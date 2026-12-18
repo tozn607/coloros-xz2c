@@ -1212,6 +1212,7 @@ def _patch_fstab_text(txt: str, fs_type: str = "ext4") -> str:
     txt = re.sub(r",?avb(?:=[^, \t\r\n]+)?", "", txt)
     txt = re.sub(r",,+", ",", txt)
     txt = re.sub(r",([ \t])", r"\1", txt)
+    txt = txt.replace("zramsize=25%", "zramsize=60%")
     return txt
 
 
