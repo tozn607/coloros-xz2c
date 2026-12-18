@@ -90,8 +90,10 @@
       "priv-app/SystemClone*",
       "priv-app/NewCallSdk*",
       "priv-app/AndroidAutoStubCN*",
+      "priv-app/OVoiceManagerService*",
       "overlay/*framework_res_overlay.display.product*",
       "res/engineermode*",
+      "etc/breenospeech2*",
       "etc/fusionlight_profile*"
     ],
     "my_stock": [
@@ -125,6 +127,14 @@
       "app/FloatAssistant*",
       "app/DigitalKeyFramework*",
       "app/PhoneNOAreaInquireProvider*",
+      "app/AIMemory*",
+      "app/AIWriter*",
+      "app/AIWidgets*",
+      "app/AssistantScreen*",
+      "app/ColorDirectService*",
+      "app/OVoiceManagerSkillService*",
+      "app/SmartEngine*",
+      "non_overlay/app/OBrain*",
       "opex/Omoji.opex",
       "del-app/*",
       "priv-app/OplusGames*",
@@ -145,7 +155,9 @@
       "priv-app/DCS*",
       "priv-app/CTAutoRegist*",
       "priv-app/TravelEngine*",
-      "priv-app/VideoGallery*"
+      "priv-app/VideoGallery*",
+      "priv-app/AISeal*",
+      "priv-app/HeyTapSpeechAssist*"
     ],
     "system": [
       "priv-app/LocalTransport*",
