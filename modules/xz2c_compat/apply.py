@@ -1227,6 +1227,15 @@ pm enable com.google.android.gms 2>/dev/null || true
 pm enable com.google.android.gsf 2>/dev/null || true
 pm enable com.android.vending 2>/dev/null || true
 /system/bin/settings delete system disable_gms_apps_settings 2>/dev/null || true
+/system/bin/settings put secure google_restric_info 0 2>/dev/null || true
+/system/bin/settings put secure GmsWVRestrictedSwitch 0 2>/dev/null || true
+/system/bin/settings put system customize_control_cn_gms 1 2>/dev/null || true
+setprop persist.sys.oplus.wvrestricted 0 2>/dev/null || true
+rm -f /data/oplus/common/gms/sys_gms_download_app_whitelist.xml 2>/dev/null || true
+pm grant com.google.android.gms android.permission.GET_ACCOUNTS 2>/dev/null || true
+pm grant com.google.android.gsf android.permission.GET_ACCOUNTS 2>/dev/null || true
+cmd appops set com.google.android.gms GET_ACCOUNTS allow 2>/dev/null || true
+cmd appops set com.android.vending GET_ACCOUNTS allow 2>/dev/null || true
 
 # Google Quick Share receive surface + QS tile
 pm enable com.google.android.gms/.nearby.sharing.ReceiveSurfaceService 2>/dev/null || true
@@ -2164,6 +2173,7 @@ def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir:
 
     for cn_rel in (
         "etc/permissions/oplus.feature.control_cn_gms.xml",
+        "etc/config/sys_gms_download_app_whitelist.xml",
         "overlay/GmsConfigOverlayCommonCN",
     ):
         p = my_prod / cn_rel
@@ -2180,6 +2190,23 @@ def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir:
         for xml_p in scan_dir.rglob("*.xml"):
             if xml_p.is_file() and _strip_xml_features(xml_p, ["oplus.software.disable_cn_gms"]):
                 logger.info(f"  [-] Stripped oplus.software.disable_cn_gms from {xml_p.relative_to(sar_root)}")
+
+    bbds_xml = sar_root / "system" / "system_ext" / "etc" / "sys_stability_bbds_config.xml"
+    if bbds_xml.is_file():
+        bbds_raw = bbds_xml.read_text(encoding="utf-8", errors="ignore")
+        bbds_new = re.sub(
+            r"<GmsWVRestrictedSwitch>[^<]*</GmsWVRestrictedSwitch>",
+            "<GmsWVRestrictedSwitch>0</GmsWVRestrictedSwitch>",
+            bbds_raw,
+        )
+        bbds_new = re.sub(
+            r"<GservicesRestrictedSwitch>[^<]*</GservicesRestrictedSwitch>",
+            "<GservicesRestrictedSwitch>0</GservicesRestrictedSwitch>",
+            bbds_new,
+        )
+        if bbds_new != bbds_raw:
+            bbds_xml.write_text(bbds_new, encoding="utf-8")
+            logger.info("  [+] Disabled GmsWVRestrictedSwitch & GservicesRestrictedSwitch in sys_stability_bbds_config.xml")
 
 
 def apply(context):
