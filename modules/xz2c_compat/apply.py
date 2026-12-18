@@ -726,6 +726,33 @@ def _patch_libcutils_ashmem(sys_inner: Path, logger):
             _patch_elf_symbol_ret0(so_path, "_ZL11__use_memfdv", logger, f"{rel_path} (__use_memfd)")
 
 
+def _patch_libhwui_memfd_seal(sys_inner: Path, logger):
+    """Strip F_SEAL_FUTURE_WRITE (0x10 -> 0x06) in Bitmap_writeToParcel for Linux 4.9."""
+    specs = {
+        "lib64/libhwui.so": (
+            bytes.fromhex("7f030072c8028052c9008052218180522211881a"),
+            bytes.fromhex("7f030072c8008052c9008052218180522211881a"),
+        ),
+        "lib/libhwui.so": (
+            bytes.fromhex("079916223c98002940f2094118bf0622"),
+            bytes.fromhex("079906223c98002940f2094118bf0622"),
+        ),
+    }
+    for rel_path, (old_b, new_b) in specs.items():
+        so_path = sys_inner / rel_path
+        if not so_path.exists() or so_path.is_symlink():
+            continue
+        data = so_path.read_bytes()
+        hits = data.count(old_b)
+        if hits == 1:
+            so_path.write_bytes(data.replace(old_b, new_b, 1))
+            logger.info(f"  [+] Stripped F_SEAL_FUTURE_WRITE in {rel_path} (Bitmap_writeToParcel)")
+        elif new_b in data:
+            logger.info(f"  [*] {rel_path} already has F_SEAL_FUTURE_WRITE stripped")
+        else:
+            logger.warn(f"  [!] Expected 1 F_SEAL_FUTURE_WRITE site in {rel_path}, found {hits}")
+
+
 def _patch_libprocessgroup_setup(sys_inner: Path, logger):
     """Strip Linux 6.x cpuset_v2_mode mount option from libprocessgroup_setup.so for Linux 4.9 cgroup v1."""
     old = b",noprefix,cpuset_v2_mode\x00"
@@ -2507,6 +2534,7 @@ def apply(context):
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
     _patch_libcutils_ashmem(sys_inner, logger)
+    _patch_libhwui_memfd_seal(sys_inner, logger)
     _patch_libprocessgroup_setup(sys_inner, logger)
     _patch_libui_gralloc2(sys_inner, logger)
     _patch_gpuservice_ebpf(sys_inner, logger)
