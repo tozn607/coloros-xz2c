@@ -632,11 +632,11 @@ def _patch_elf_symbol_ret0(so_path: Path, sym_name: str, logger, label: str = No
                 break
     elif ei_class == 1:
         e_phoff, e_shoff = struct.unpack_from("<II", data, 28)
-        e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from("<HHHH", data, 42)
+        e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHHHH", data, 42)
         phdrs = [struct.unpack_from("<IIIIIIII", data, e_phoff + i * e_phentsize) for i in range(e_phnum)]
         shdrs = [struct.unpack_from("<IIIIIIIIII", data, e_shoff + i * e_shentsize) for i in range(e_shnum)]
         for sh in shdrs:
-            if sh[1] != 11:  # SHT_DYNSYM
+            if sh[1] not in (2, 11):  # SHT_SYMTAB or SHT_DYNSYM
                 continue
             strtab = shdrs[sh[6]]
             strs = data[strtab[4]:strtab[4] + strtab[5]]
@@ -658,6 +658,48 @@ def _patch_elf_symbol_ret0(so_path: Path, sym_name: str, logger, label: str = No
                             break
                     break
             if patched:
+                break
+        if not patched and e_shstrndx < len(shdrs):
+            shstr = shdrs[e_shstrndx]
+            shstrs = data[shstr[4]:shstr[4] + shstr[5]]
+            for sh in shdrs:
+                end = shstrs.find(b"\x00", sh[0])
+                sname = shstrs[sh[0]:end].decode("utf-8", errors="ignore") if end != -1 else ""
+                if sname != ".gnu_debugdata":
+                    continue
+                try:
+                    dbg = lzma.decompress(bytes(data[sh[4]:sh[4] + sh[5]]))
+                except Exception:
+                    break
+                if len(dbg) < 52 or dbg[:4] != b"\x7fELF":
+                    break
+                d_shoff = struct.unpack_from("<I", dbg, 32)[0]
+                d_shentsize, d_shnum = struct.unpack_from("<HH", dbg, 46)
+                d_shdrs = [struct.unpack_from("<IIIIIIIIII", dbg, d_shoff + i * d_shentsize) for i in range(d_shnum)]
+                for dsh in d_shdrs:
+                    if dsh[1] != 2 or not dsh[9]:  # SHT_SYMTAB
+                        continue
+                    dstr = d_shdrs[dsh[6]]
+                    dstrs = dbg[dstr[4]:dstr[4] + dstr[5]]
+                    for off in range(dsh[4], dsh[4] + dsh[5], dsh[9]):
+                        st_name, st_val, _, _, _, _ = struct.unpack_from("<IIIBBH", dbg, off)
+                        if st_val == 0:
+                            continue
+                        end = dstrs.find(b"\x00", st_name)
+                        name = dstrs[st_name:end].decode("utf-8", errors="ignore") if end != -1 else ""
+                        if name == sym_name:
+                            is_thumb = bool(st_val & 1)
+                            va = st_val & ~1
+                            for p_type, p_off, p_vaddr, _, p_filesz, _, _, _ in phdrs:
+                                if p_type == 1 and p_vaddr <= va < p_vaddr + p_filesz:
+                                    foff = p_off + (va - p_vaddr)
+                                    stub = bytes.fromhex("00207047" if is_thumb else "0000a0e31eff2fe1")
+                                    data[foff:foff + len(stub)] = stub
+                                    patched = True
+                                    break
+                            break
+                    if patched:
+                        break
                 break
 
     if patched:
@@ -681,6 +723,7 @@ def _patch_libcutils_ashmem(sys_inner: Path, logger):
         so_path = sys_inner / rel_path
         if so_path.exists() and not so_path.is_symlink():
             _patch_elf_symbol_ret0(so_path, "_Z9use_memfdv", logger, f"{rel_path} (use_memfd)")
+            _patch_elf_symbol_ret0(so_path, "_ZL11__use_memfdv", logger, f"{rel_path} (__use_memfd)")
 
 
 def _patch_libprocessgroup_setup(sys_inner: Path, logger):
