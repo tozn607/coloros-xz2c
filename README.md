@@ -6,6 +6,9 @@
 Android 17 (ColorOS 17) ROM porting engine for **Sony Xperia XZ2 Compact** (`H8324` / `xz2c`, Snapdragon 845 `sdm845`, Linux 4.9), using **LineageOS 22.2 (`xz2c`)** as the hardware/kernel/vendor base and **OnePlus Ace 3 (`PJE110`, ColorOS 17)** as the system donor.
 
 
+> [!IMPORTANT]
+> This device's repo has been archived and unified to [coloros-xperia](https://github.com/tozn607/coloros-xperia).
+
 ## Pre-built ROM Downloads
 * [Repository](https://github.com/tozn607/coloros-xz2c)
 
